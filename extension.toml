@@ -4,7 +4,7 @@ version = "0.1.0"
 schema_version = 1
 authors = ["Richard Mate <richard@example.com>"]
 description = "Pi coding agent companion extension for Zed"
-repository = "https://github.com/richardemate/zed-pi"
+repository = "https://github.com/Rouche01/zed-pi"
 
 [slash_commands.pi-context]
 description = "Insert project Pi context from .pi/prompts/zed-pi.md"
