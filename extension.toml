@@ -1,0 +1,21 @@
+id = "zed-pi"
+name = "Pi"
+version = "0.1.0"
+schema_version = 1
+authors = ["Richard Mate <richard@example.com>"]
+description = "Pi coding agent companion extension for Zed"
+repository = "https://github.com/richardemate/zed-pi"
+
+[slash_commands.pi-context]
+description = "Insert project Pi context from .pi/prompts/zed-pi.md"
+requires_argument = false
+
+[slash_commands.pi-revert]
+description = "Revert uncommitted changes from the last Pi turn"
+requires_argument = false
+
+# Required so the extension can run git commands for /pi-revert.
+[[capabilities]]
+kind = "process:exec"
+command = "git"
+args = ["**"]

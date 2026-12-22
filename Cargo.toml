@@ -1,0 +1,13 @@
+[package]
+name = "zed-pi"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Zed extension for the Pi coding agent"
+repository = "https://github.com/richardemate/zed-pi"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+zed_extension_api = "0.3"

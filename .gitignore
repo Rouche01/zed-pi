@@ -1,0 +1,6 @@
+/target
+Cargo.lock
+*.wasm
+.DS_Store
+*.log
+node_modules/

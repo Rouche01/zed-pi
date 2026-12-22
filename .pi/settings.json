@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/settings.schema.json",
+  "defaultModel": "automatic",
+  "defaultThinkingLevel": "medium",
+  "defaultTools": ["read", "bash", "edit", "write"],
+  "sessionDir": ".pi/sessions"
+}
