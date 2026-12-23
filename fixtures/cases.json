@@ -1,0 +1,249 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "root-dirty-before-mark",
+      "description": "Repository-root scope with user edits and an untracked scratch file present before the mark. Pi modifies, deletes, creates and stages files after it. The staged new file is removed by `git rm -f` so it leaves no status; the ignored file was never captured and survives. The real index is never restored, so the pre-mark tracked.txt edit remains as unstaged worktree change (` M`).",
+      "scope": "",
+      "initial": {
+        ".gitignore": "*.log\n",
+        "keep.txt": "base keep\n",
+        "tracked.txt": "base tracked\n"
+      },
+      "preMark": {
+        "write": {
+          "tracked.txt": "user wip\n",
+          "scratch.txt": "user scratch\n",
+          "ignored.log": "ignore me\n"
+        }
+      },
+      "postMark": {
+        "write": {
+          "tracked.txt": "pi rewrote\n",
+          "scratch.txt": "user scratch pi appended\n",
+          "new_by_pi.txt": "new by pi\n",
+          "staged_by_pi.txt": "staged by pi\n"
+        },
+        "delete": [
+          "keep.txt"
+        ],
+        "stage": [
+          "staged_by_pi.txt"
+        ]
+      },
+      "expected": {
+        "snapshot": {
+          "id": 1,
+          "ref": "refs/pi/snapshots/0001",
+          "tree": "226f4e5d638978608fe929675764712341e79fca",
+          "entries": {
+            ".gitignore": "397b4a7624e35fa60563a9c03b1213d93f7b6546",
+            "keep.txt": "8eb623f593554d20ee1d8a494f4e1899276cd785",
+            "scratch.txt": "6982fb49d334c745da87123f7656e1f5e201a9e4",
+            "tracked.txt": "cca5fe2fc802fe15e63e6afdd517de7890118a52"
+          }
+        },
+        "diff": {
+          "restore": [
+            "keep.txt",
+            "scratch.txt",
+            "tracked.txt"
+          ],
+          "delete": [
+            "new_by_pi.txt",
+            "staged_by_pi.txt"
+          ]
+        },
+        "preview": "  restore  keep.txt\n  restore  scratch.txt\n  restore  tracked.txt\n  delete   new_by_pi.txt\n  delete   staged_by_pi.txt",
+        "files": {
+          ".gitignore": "*.log\n",
+          "keep.txt": "base keep\n",
+          "tracked.txt": "user wip\n",
+          "scratch.txt": "user scratch\n",
+          "ignored.log": "ignore me\n"
+        },
+        "absent": [
+          "new_by_pi.txt",
+          "staged_by_pi.txt"
+        ],
+        "status": " M tracked.txt\n?? scratch.txt"
+      }
+    },
+    {
+      "name": "subdirectory-worktree-scope",
+      "description": "The open worktree is packages/app/. Edits, untracked files and a staged new file inside the scope are reverted, while modifications, deletions and new files outside the scope are left untouched. The staged new file is removed by `git rm -f` so it leaves no status. The real index is never restored, so user edits made before the mark remain unstaged worktree changes relative to HEAD.",
+      "scope": "packages/app/",
+      "initial": {
+        "root.txt": "root base\n",
+        "packages/app/.gitignore": "*.tmp\n",
+        "packages/app/a.txt": "app base a\n",
+        "packages/app/b.txt": "app base b\n",
+        "packages/other/c.txt": "other base c\n"
+      },
+      "preMark": {
+        "write": {
+          "packages/app/a.txt": "user wip a\n",
+          "packages/app/user_new.txt": "user new\n",
+          "packages/app/cache.tmp": "ignored tmp\n",
+          "root.txt": "root user wip\n",
+          "packages/other/c.txt": "other user wip\n"
+        }
+      },
+      "postMark": {
+        "write": {
+          "packages/app/a.txt": "pi a\n",
+          "packages/app/user_new.txt": "user new pi appended\n",
+          "packages/app/pi_new.txt": "pi new\n",
+          "packages/app/pi_staged.txt": "pi staged\n",
+          "root.txt": "pi root\n",
+          "root_new.txt": "root new\n",
+          "packages/other/new_other.txt": "other new\n"
+        },
+        "delete": [
+          "packages/app/b.txt",
+          "packages/other/c.txt"
+        ],
+        "stage": [
+          "packages/app/pi_staged.txt"
+        ]
+      },
+      "expected": {
+        "snapshot": {
+          "id": 1,
+          "ref": "refs/pi/snapshots/0001",
+          "tree": "407d1210f961bcf8e01febb840005692ca4869f3",
+          "entries": {
+            "packages/app/.gitignore": "1944fd61e7c53bcc19e6f3eb94cc800508944a25",
+            "packages/app/a.txt": "7a4dbeb446e8d1c8a7b94cefaa9f6a481b0da810",
+            "packages/app/b.txt": "40423852fde83a84b0b86e5633d83361036df6ef",
+            "packages/app/user_new.txt": "4fd4923cf144d685d533bc6a41bdf1f6128211ee"
+          }
+        },
+        "diff": {
+          "restore": [
+            "packages/app/a.txt",
+            "packages/app/b.txt",
+            "packages/app/user_new.txt"
+          ],
+          "delete": [
+            "packages/app/pi_new.txt",
+            "packages/app/pi_staged.txt"
+          ]
+        },
+        "preview": "  restore  packages/app/a.txt\n  restore  packages/app/b.txt\n  restore  packages/app/user_new.txt\n  delete   packages/app/pi_new.txt\n  delete   packages/app/pi_staged.txt",
+        "files": {
+          "root.txt": "pi root\n",
+          "root_new.txt": "root new\n",
+          "packages/app/.gitignore": "*.tmp\n",
+          "packages/app/a.txt": "user wip a\n",
+          "packages/app/b.txt": "app base b\n",
+          "packages/app/user_new.txt": "user new\n",
+          "packages/app/cache.tmp": "ignored tmp\n",
+          "packages/other/new_other.txt": "other new\n"
+        },
+        "absent": [
+          "packages/app/pi_new.txt",
+          "packages/app/pi_staged.txt",
+          "packages/other/c.txt"
+        ],
+        "status": " M packages/app/a.txt\n D packages/other/c.txt\n M root.txt\n?? packages/app/user_new.txt\n?? packages/other/new_other.txt\n?? root_new.txt"
+      }
+    },
+    {
+      "name": "staged-rm-stays-staged",
+      "description": "Documented index limit: the real index is never restored. Pi stages a `git rm removed.txt` after the mark. The revert restores removed.txt into the worktree, but the staged deletion stays in the index (`D ` on the index side) and the restored file is also reported as untracked (`??`). Both lines are asserted exactly.",
+      "scope": "",
+      "initial": {
+        "keep.txt": "base keep\n",
+        "removed.txt": "base removed\n"
+      },
+      "preMark": {},
+      "postMark": {
+        "write": {
+          "keep.txt": "pi changed\n"
+        },
+        "rm": [
+          "removed.txt"
+        ]
+      },
+      "expected": {
+        "snapshot": {
+          "id": 1,
+          "ref": "refs/pi/snapshots/0001",
+          "tree": "78a345f6cfd832d287d1f2a9d9229cd32949d86a",
+          "entries": {
+            "keep.txt": "8eb623f593554d20ee1d8a494f4e1899276cd785",
+            "removed.txt": "7759b1a97108f81b119b431698648585266f4731"
+          }
+        },
+        "diff": {
+          "restore": [
+            "keep.txt",
+            "removed.txt"
+          ],
+          "delete": []
+        },
+        "preview": "  restore  keep.txt\n  restore  removed.txt",
+        "files": {
+          "keep.txt": "base keep\n",
+          "removed.txt": "base removed\n"
+        },
+        "absent": [],
+        "status": "D  removed.txt\n?? removed.txt"
+      }
+    }
+  ],
+  "metadata": {
+    "description": "Shared metadata blob read by both implementations: unknown fields are ignored, entries whose ref does not exist are not chosen, safety snapshots are never the default target, and an explicit #id selects any existing snapshot.",
+    "blob": "{\n  \"version\": 1,\n  \"entries\": [\n    {\n      \"ref\": \"refs/pi/snapshots/0001\",\n      \"kind\": \"turn\",\n      \"sessionId\": \"01a2a2ef-e23f-7271-904c-3e5362e5e3b9\",\n      \"entryId\": \"8bb3e7c8\",\n      \"turnIndex\": 0,\n      \"timestamp\": 1798029962737,\n      \"scope\": \"\",\n      \"preview\": \"fix the revert bug\"\n    },\n    {\n      \"ref\": \"refs/pi/snapshots/0002\",\n      \"kind\": \"turn\",\n      \"entryId\": \"b4c5afd2\",\n      \"turnIndex\": 1,\n      \"timestamp\": 1798029963737,\n      \"preview\": \"add fixture tests\",\n      \"unknownField\": true\n    },\n    {\n      \"ref\": \"refs/pi/snapshots/0003\",\n      \"kind\": \"safety\",\n      \"entryId\": null,\n      \"turnIndex\": null,\n      \"timestamp\": 1798029964737,\n      \"preview\": \"before revert of refs/pi/snapshots/0002\"\n    },\n    {\n      \"ref\": \"refs/pi/snapshots/0004\",\n      \"kind\": \"turn\",\n      \"preview\": \"ref does not exist\"\n    }\n  ]\n}\n",
+    "refs": [
+      "refs/pi/snapshots/0001",
+      "refs/pi/snapshots/0002",
+      "refs/pi/snapshots/0003"
+    ],
+    "expected": {
+      "entries": [
+        {
+          "ref": "refs/pi/snapshots/0001",
+          "kind": "turn",
+          "entryId": "8bb3e7c8",
+          "turnIndex": 0,
+          "timestamp": 1798029962737,
+          "preview": "fix the revert bug"
+        },
+        {
+          "ref": "refs/pi/snapshots/0002",
+          "kind": "turn",
+          "entryId": "b4c5afd2",
+          "turnIndex": 1,
+          "timestamp": 1798029963737,
+          "preview": "add fixture tests"
+        },
+        {
+          "ref": "refs/pi/snapshots/0003",
+          "kind": "safety",
+          "entryId": null,
+          "turnIndex": null,
+          "timestamp": 1798029964737,
+          "preview": "before revert of refs/pi/snapshots/0002"
+        },
+        {
+          "ref": "refs/pi/snapshots/0004",
+          "kind": "turn",
+          "entryId": null,
+          "turnIndex": null,
+          "timestamp": 0,
+          "preview": "ref does not exist"
+        }
+      ],
+      "defaultTarget": {
+        "id": 2,
+        "ref": "refs/pi/snapshots/0002"
+      },
+      "explicitTarget": {
+        "id": 3,
+        "ref": "refs/pi/snapshots/0003"
+      }
+    }
+  }
+}

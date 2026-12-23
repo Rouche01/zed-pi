@@ -1,0 +1,8 @@
+{
+  "name": "zed-pi",
+  "private": true,
+  "description": "Pi package manifest for this repository: ships the Pi-side snapshot extension alongside the Zed extension.",
+  "pi": {
+    "extensions": ["./pi/extensions/pi-snapshots.ts"]
+  }
+}
