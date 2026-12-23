@@ -82,6 +82,16 @@ Do not take `entryId` from `tool_call`: at that point the leaf is the assistant'
 tool-call message, a different id (observed: `8bb3e7c8` at `turn_start` vs `c101bf0d`
 at `tool_call`).
 
+Controls and gating:
+
+- Automatic snapshots are on by default whenever the session cwd is inside a git
+  repository; outside a repo the extension does nothing and says so on commands.
+- Opt out for one run with the Pi CLI flag `--no-pi-snapshots` (registered by the
+  extension as a boolean flag).
+- No project-trust gate: the extension reads no project-local configuration and runs
+  no project code, and Pi cannot grant project trust in RPC mode, so gating on
+  `ctx.isProjectTrusted()` would silently disable snapshots in most pi-acp sessions.
+
 ## Metadata schema
 
 A JSON document stored as a blob at `refs/pi/meta`:

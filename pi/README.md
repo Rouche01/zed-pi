@@ -25,6 +25,18 @@ pi install /path/to/zed-pi
 Check it is loaded with `pi list`, or run a Pi session and look for the extension's
 commands.
 
+## Commands and controls
+
+- `/snapshots` — list recorded snapshots with kind, time, entry id and message preview.
+- `/undo-turn` — revert to the newest turn snapshot; `/undo-turn 2` reverts to the
+  second newest turn; `/undo-turn #0004` targets an explicit snapshot id (for example
+  a safety snapshot). Always previews first and asks for confirmation; takes a safety
+  snapshot of the current files before changing anything.
+- `--no-pi-snapshots` — Pi CLI flag that disables automatic per-turn snapshots for the
+  run.
+
+Snapshots are created lazily: a turn that only reads files creates none.
+
 ## Tests
 
 No dependencies are needed; Node 24 runs the TypeScript tests directly:

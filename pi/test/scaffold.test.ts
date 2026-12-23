@@ -5,13 +5,18 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import zedPiSnapshots from "../extensions/pi-snapshots.ts";
+import { createFakePi } from "./helpers.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../..");
 
-test("the extension module loads and exports a factory", () => {
+test("the extension module loads and exports a factory that registers commands", () => {
   assert.equal(typeof zedPiSnapshots, "function");
-  assert.doesNotThrow(() => zedPiSnapshots({} as never));
+  const fake = createFakePi();
+  assert.doesNotThrow(() => zedPiSnapshots(fake.api as never));
+  assert.ok("snapshots" in fake.commands);
+  assert.ok("undo-turn" in fake.commands);
+  assert.ok("no-pi-snapshots" in fake.flags);
 });
 
 test("the root package.json pi manifest points at the extension file", () => {
