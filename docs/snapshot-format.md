@@ -261,3 +261,61 @@ For each fixture the Rust and TypeScript tests must assert the same:
 2. the `restore` and `delete` lists for the current worktree,
 3. the formatted preview text (`restore`/`delete` lines are identical in both sides),
 4. `git status --porcelain=v1 -uall` after applying the revert.
+
+`fixtures/cases.json` is read by both suites (`src/fixture_tests.rs` and
+`pi/test/fixtures.test.ts`). Its shape is:
+
+```json
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "case-name",
+      "description": "why the expected post-state looks like this",
+      "scope": "" | "packages/app/",
+      "initial": { "path": "committed content" },
+      "preMark": { "write": {}, "delete": [], "stage": [], "rm": [] },
+      "postMark": { "write": {}, "delete": [], "stage": [], "rm": [] },
+      "expected": {
+        "snapshot": { "id": 1, "ref": "refs/pi/snapshots/0001", "tree": "<oid>",
+                      "entries": { "path": "<blob oid>" } },
+        "diff": { "restore": [], "delete": [] },
+        "preview": "  restore  path\n  delete   other",
+        "files": { "path": "content after revert" },
+        "absent": ["path that must not exist after revert"],
+        "status": "git status --porcelain=v1 -uall after revert (no trailing newline)"
+      }
+    }
+  ],
+  "metadata": {
+    "description": "...",
+    "blob": "exact metadata JSON stored through refs/pi/meta",
+    "refs": ["refs/pi/snapshots/0001", "..."],
+    "expected": {
+      "entries": [
+        { "ref": "...", "kind": "turn", "entryId": "...", "turnIndex": 0,
+          "timestamp": 0, "preview": "..." }
+      ],
+      "defaultTarget": { "id": 2, "ref": "refs/pi/snapshots/0002" },
+      "explicitTarget": { "id": 3, "ref": "refs/pi/snapshots/0003" }
+    }
+  }
+}
+```
+
+Each test suite builds a fresh scratch repository per case: write `initial` and
+commit it, apply `preMark` (user changes before the mark), take the snapshot, apply
+`postMark` (the Pi turn), assert the tree/entries/diff/preview, apply the revert, and
+assert the resulting files, absences and status. Operation order is `write`, `delete`
+(filesystem delete), `stage` (`git add --`), `rm` (`git rm -q --`). Ignored files are
+written through `write` and must never appear in snapshot entries.
+
+Expectations for `status` follow the documented index limit: `git rm -f` removes a
+staged new file from both index and worktree, so it leaves no status, while a staged
+`git rm` made after the mark stays staged (`D `) and the restored worktree file also
+shows as untracked (`??`). Cases assert that documented post-state and explain it in
+their `description` field.
+
+The `metadata` section is optional for case authors but checked by both suites: each
+side parses `blob`, compares the shared fields, resolves the default and explicit
+targets against `refs`, and reads the same blob back through `refs/pi/meta`.

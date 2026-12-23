@@ -92,30 +92,71 @@ struct GitOutput {
     stderr: Vec<u8>,
 }
 
-/// Run `git -C <root> <args>` with optional extra environment.
-fn run_git(root: &str, envs: &[(&str, &str)], args: &[&str]) -> Result<GitOutput, String> {
-    let mut command = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args.iter().copied());
-    for (key, value) in envs {
-        command = command.env(*key, *value);
+/// Runs `git` for the snapshot engine. Production uses the Zed WASM process
+/// API; tests inject the host `std::process::Command` so the real recipes can
+/// run against scratch repositories.
+trait GitExecutor {
+    fn run(&self, root: &str, envs: &[(&str, &str)], args: &[&str]) -> Result<GitOutput, String>;
+}
+
+/// Production executor backed by `zed_extension_api::process::Command`.
+struct WasmGitExecutor;
+
+impl GitExecutor for WasmGitExecutor {
+    fn run(&self, root: &str, envs: &[(&str, &str)], args: &[&str]) -> Result<GitOutput, String> {
+        let mut command = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args.iter().copied());
+        for (key, value) in envs {
+            command = command.env(*key, *value);
+        }
+
+        let output = command
+            .output()
+            .map_err(|error| format!("Failed to run `git {}`: {error}", args.join(" ")))?;
+
+        Ok(GitOutput {
+            success: output.status == Some(0),
+            stdout: output.stdout,
+            stderr: output.stderr,
+        })
     }
+}
 
-    let output = command
-        .output()
-        .map_err(|error| format!("Failed to run `git {}`: {error}", args.join(" ")))?;
+/// Host executor used by fixture tests to run the real recipes on scratch repos.
+#[cfg(test)]
+struct LocalGitExecutor;
 
-    Ok(GitOutput {
-        success: output.status == Some(0),
-        stdout: output.stdout,
-        stderr: output.stderr,
-    })
+#[cfg(test)]
+impl GitExecutor for LocalGitExecutor {
+    fn run(&self, root: &str, envs: &[(&str, &str)], args: &[&str]) -> Result<GitOutput, String> {
+        let mut command = std::process::Command::new("git");
+        command.arg("-C").arg(root).args(args);
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+
+        let output = command
+            .output()
+            .map_err(|error| format!("Failed to run `git {}`: {error}", args.join(" ")))?;
+
+        Ok(GitOutput {
+            success: output.status.success(),
+            stdout: output.stdout,
+            stderr: output.stderr,
+        })
+    }
 }
 
 /// Run `git -C <root> <args>` with optional extra environment, returning stdout.
-fn git_env(root: &str, envs: &[(&str, &str)], args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = run_git(root, envs, args)?;
+fn git_env(
+    executor: &dyn GitExecutor,
+    root: &str,
+    envs: &[(&str, &str)],
+    args: &[&str],
+) -> Result<Vec<u8>, String> {
+    let output = executor.run(root, envs, args)?;
     if !output.success {
         return Err(format!(
             "`git {}` failed: {}",
@@ -127,13 +168,17 @@ fn git_env(root: &str, envs: &[(&str, &str)], args: &[&str]) -> Result<Vec<u8>, 
 }
 
 /// Run `git -C <root> <args>`, returning stdout on success.
-fn git(root: &str, args: &[&str]) -> Result<Vec<u8>, String> {
-    git_env(root, &[], args)
+fn git(executor: &dyn GitExecutor, root: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+    git_env(executor, root, &[], args)
 }
 
 /// Run `git -C <root> <args>`, returning `None` when the command fails.
-fn git_optional(root: &str, args: &[&str]) -> Result<Option<Vec<u8>>, String> {
-    let output = run_git(root, &[], args)?;
+fn git_optional(
+    executor: &dyn GitExecutor,
+    root: &str,
+    args: &[&str],
+) -> Result<Option<Vec<u8>>, String> {
+    let output = executor.run(root, &[], args)?;
     Ok(if output.success {
         Some(output.stdout)
     } else {
@@ -141,8 +186,8 @@ fn git_optional(root: &str, args: &[&str]) -> Result<Option<Vec<u8>>, String> {
     })
 }
 
-fn git_line(root: &str, args: &[&str]) -> Result<String, String> {
-    let stdout = git(root, args)?;
+fn git_line(executor: &dyn GitExecutor, root: &str, args: &[&str]) -> Result<String, String> {
+    let stdout = git(executor, root, args)?;
     Ok(String::from_utf8_lossy(&stdout)
         .trim_end_matches(['\n', '\r'])
         .to_string())
@@ -161,10 +206,10 @@ struct Repo {
     git_dir: String,
 }
 
-fn discover_repo(root: &str) -> Result<Repo, String> {
-    let toplevel = git_line(root, &["rev-parse", "--show-toplevel"])?;
-    let scope = git_line(root, &["rev-parse", "--show-prefix"])?;
-    let git_dir = git_line(root, &["rev-parse", "--absolute-git-dir"])?;
+fn discover_repo(executor: &dyn GitExecutor, root: &str) -> Result<Repo, String> {
+    let toplevel = git_line(executor, root, &["rev-parse", "--show-toplevel"])?;
+    let scope = git_line(executor, root, &["rev-parse", "--show-prefix"])?;
+    let git_dir = git_line(executor, root, &["rev-parse", "--absolute-git-dir"])?;
     Ok(Repo {
         toplevel,
         scope,
@@ -181,8 +226,9 @@ fn describe_scope(repo: &Repo) -> String {
 }
 
 /// Every uncommitted change in the worktree: staged, unstaged, and untracked.
-fn list_changes(repo: &Repo) -> Result<Vec<PathChange>, String> {
+fn list_changes(executor: &dyn GitExecutor, repo: &Repo) -> Result<Vec<PathChange>, String> {
     let stdout = git(
+        executor,
         &repo.toplevel,
         &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
     )?;
@@ -191,17 +237,21 @@ fn list_changes(repo: &Repo) -> Result<Vec<PathChange>, String> {
 
 /// Apply a revert plan: restore tracked paths from `HEAD`, then delete
 /// untracked paths.
-fn apply_revert_plan(root: &str, plan: &RevertPlan) -> Result<(), String> {
+fn apply_revert_plan(
+    executor: &dyn GitExecutor,
+    root: &str,
+    plan: &RevertPlan,
+) -> Result<(), String> {
     if !plan.restore.is_empty() {
         let mut args: Vec<&str> = vec!["restore", "--source=HEAD", "--staged", "--worktree", "--"];
         args.extend(plan.restore.iter().map(String::as_str));
-        git(root, &args)?;
+        git(executor, root, &args)?;
     }
 
     if !plan.clean.is_empty() {
         let mut args: Vec<&str> = vec!["clean", "-f", "-d", "--"];
         args.extend(plan.clean.iter().map(String::as_str));
-        git(root, &args)?;
+        git(executor, root, &args)?;
     }
 
     Ok(())
@@ -279,9 +329,18 @@ fn snapshot_index_path(repo: &Repo) -> String {
     format!("{}/pi-snapshot-index", repo.git_dir)
 }
 
-fn git_with_snapshot_index(repo: &Repo, args: &[&str]) -> Result<Vec<u8>, String> {
+fn git_with_snapshot_index(
+    executor: &dyn GitExecutor,
+    repo: &Repo,
+    args: &[&str],
+) -> Result<Vec<u8>, String> {
     let index = snapshot_index_path(repo);
-    git_env(&repo.toplevel, &[("GIT_INDEX_FILE", &index)], args)
+    git_env(
+        executor,
+        &repo.toplevel,
+        &[("GIT_INDEX_FILE", &index)],
+        args,
+    )
 }
 
 fn scope_pathspec(repo: &Repo) -> &str {
@@ -294,31 +353,36 @@ fn scope_pathspec(repo: &Repo) -> &str {
 
 /// Hash the worktree of the open scope into a tree object, leaving the real
 /// index untouched, and return the tree id.
-fn snapshot_worktree(repo: &Repo) -> Result<String, String> {
-    git_with_snapshot_index(repo, &["read-tree", "--empty"])?;
-    git_with_snapshot_index(repo, &["add", "-A", "--", scope_pathspec(repo)])?;
-    let tree = git_with_snapshot_index(repo, &["write-tree"])?;
+fn snapshot_worktree(executor: &dyn GitExecutor, repo: &Repo) -> Result<String, String> {
+    git_with_snapshot_index(executor, repo, &["read-tree", "--empty"])?;
+    git_with_snapshot_index(executor, repo, &["add", "-A", "--", scope_pathspec(repo)])?;
+    let tree = git_with_snapshot_index(executor, repo, &["write-tree"])?;
     Ok(String::from_utf8_lossy(&tree).trim().to_string())
 }
 
 /// File entries of a snapshot tree.
-fn snapshot_entries(repo: &Repo, tree: &str) -> Result<Vec<FileEntry>, String> {
-    let listing = git(&repo.toplevel, &["ls-tree", "-r", "-z", tree])?;
+fn snapshot_entries(
+    executor: &dyn GitExecutor,
+    repo: &Repo,
+    tree: &str,
+) -> Result<Vec<FileEntry>, String> {
+    let listing = git(executor, &repo.toplevel, &["ls-tree", "-r", "-z", tree])?;
     Ok(parse_ls_tree(&listing))
 }
 
 /// File entries of the current worktree, hashed through the throwaway index so
 /// untracked files are included and the real index stays untouched.
-fn worktree_entries(repo: &Repo) -> Result<Vec<FileEntry>, String> {
-    git_with_snapshot_index(repo, &["read-tree", "--empty"])?;
-    git_with_snapshot_index(repo, &["add", "-A", "--", scope_pathspec(repo)])?;
-    let listing = git_with_snapshot_index(repo, &["ls-files", "-s", "-z"])?;
+fn worktree_entries(executor: &dyn GitExecutor, repo: &Repo) -> Result<Vec<FileEntry>, String> {
+    git_with_snapshot_index(executor, repo, &["read-tree", "--empty"])?;
+    git_with_snapshot_index(executor, repo, &["add", "-A", "--", scope_pathspec(repo)])?;
+    let listing = git_with_snapshot_index(executor, repo, &["ls-files", "-s", "-z"])?;
     Ok(parse_ls_files(&listing))
 }
 
 /// Ref names of every recorded snapshot.
-fn list_snapshot_refs(repo: &Repo) -> Result<Vec<String>, String> {
+fn list_snapshot_refs(executor: &dyn GitExecutor, repo: &Repo) -> Result<Vec<String>, String> {
     let stdout = git(
+        executor,
         &repo.toplevel,
         &["for-each-ref", "--format=%(refname)", SNAPSHOT_REF_PREFIX],
     )?;
@@ -342,17 +406,22 @@ fn format_diff(diff: &SnapshotDiff) -> String {
 /// not exist at mark time.
 ///
 /// Only the worktree is touched; the index is left as the user left it.
-fn apply_snapshot_revert(repo: &Repo, tree: &str, diff: &SnapshotDiff) -> Result<(), String> {
+fn apply_snapshot_revert(
+    executor: &dyn GitExecutor,
+    repo: &Repo,
+    tree: &str,
+    diff: &SnapshotDiff,
+) -> Result<(), String> {
     if !diff.restore.is_empty() {
         let mut args: Vec<&str> = vec!["restore", "--source", tree, "--worktree", "--"];
         args.extend(diff.restore.iter().map(String::as_str));
-        git(&repo.toplevel, &args)?;
+        git(executor, &repo.toplevel, &args)?;
     }
 
     if !diff.delete.is_empty() {
         let mut query: Vec<&str> = vec!["ls-files", "-z", "--"];
         query.extend(diff.delete.iter().map(String::as_str));
-        let listed = git(&repo.toplevel, &query)?;
+        let listed = git(executor, &repo.toplevel, &query)?;
         let is_tracked = |path: &str| {
             listed
                 .split(|byte| *byte == 0)
@@ -368,12 +437,12 @@ fn apply_snapshot_revert(repo: &Repo, tree: &str, diff: &SnapshotDiff) -> Result
         if !tracked.is_empty() {
             let mut args: Vec<&str> = vec!["rm", "-f", "--"];
             args.extend(tracked);
-            git(&repo.toplevel, &args)?;
+            git(executor, &repo.toplevel, &args)?;
         }
         if !untracked.is_empty() {
             let mut args: Vec<&str> = vec!["clean", "-f", "-d", "--"];
             args.extend(untracked);
-            git(&repo.toplevel, &args)?;
+            git(executor, &repo.toplevel, &args)?;
         }
     }
 
@@ -381,20 +450,39 @@ fn apply_snapshot_revert(repo: &Repo, tree: &str, diff: &SnapshotDiff) -> Result
 }
 
 /// Metadata written by the Pi extension, if any; missing is not an error.
-fn read_snapshot_metadata(repo: &Repo) -> Result<Vec<SnapshotMeta>, String> {
-    let Some(stdout) = git_optional(&repo.toplevel, &["cat-file", "blob", META_REF])? else {
+fn read_snapshot_metadata(
+    executor: &dyn GitExecutor,
+    repo: &Repo,
+) -> Result<Vec<SnapshotMeta>, String> {
+    let Some(stdout) = git_optional(executor, &repo.toplevel, &["cat-file", "blob", META_REF])?
+    else {
         return Ok(Vec::new());
     };
     Ok(parse_metadata(&String::from_utf8_lossy(&stdout)))
 }
 
+/// Id and tree id of a newly marked snapshot.
+struct CreatedSnapshot {
+    id: u32,
+    tree: String,
+}
+
+/// Snapshot the current worktree under the next snapshot id.
+fn create_snapshot(executor: &dyn GitExecutor, repo: &Repo) -> Result<CreatedSnapshot, String> {
+    let tree = snapshot_worktree(executor, repo)?;
+    let id = next_snapshot_id(&list_snapshot_refs(executor, repo)?);
+    git(
+        executor,
+        &repo.toplevel,
+        &["update-ref", &snapshot_ref(id), &tree],
+    )?;
+    Ok(CreatedSnapshot { id, tree })
+}
+
 /// Snapshot the current worktree under the next id so a revert can be undone.
 /// The Zed extension cannot write metadata blobs, so this ref stays unlabelled.
-fn create_safety_snapshot(repo: &Repo) -> Result<u32, String> {
-    let tree = snapshot_worktree(repo)?;
-    let id = next_snapshot_id(&list_snapshot_refs(repo)?);
-    git(&repo.toplevel, &["update-ref", &snapshot_ref(id), &tree])?;
-    Ok(id)
+fn create_safety_snapshot(executor: &dyn GitExecutor, repo: &Repo) -> Result<u32, String> {
+    Ok(create_snapshot(executor, repo)?.id)
 }
 
 /// `/pi-mark`: record the current worktree so the next `/pi-revert` knows where
@@ -402,22 +490,20 @@ fn create_safety_snapshot(repo: &Repo) -> Result<u32, String> {
 /// to run this before letting Pi edit.
 fn run_pi_mark(worktree: Option<&Worktree>) -> Result<SlashCommandOutput, String> {
     let worktree = worktree.ok_or("/pi-mark requires an open worktree")?;
-    let repo = discover_repo(&worktree.root_path())?;
+    let executor = WasmGitExecutor;
+    let repo = discover_repo(&executor, &worktree.root_path())?;
+    let created = create_snapshot(&executor, &repo)?;
 
-    let id = next_snapshot_id(&list_snapshot_refs(&repo)?);
-    let tree = snapshot_worktree(&repo)?;
-    let ref_name = snapshot_ref(id);
-    git(&repo.toplevel, &["update-ref", &ref_name, &tree])?;
-
-    let files = snapshot_entries(&repo, &tree)?
+    let files = snapshot_entries(&executor, &repo, &created.tree)?
         .iter()
         .filter(|entry| !entry.is_gitlink)
         .count();
 
     Ok(text_output(format!(
-        "Marked snapshot {id:04}: {files} file(s) recorded under {}.\n\n\
+        "Marked snapshot {:04}: {files} file(s) recorded under {}.\n\n\
          Let Pi work, then run `/pi-revert` to preview what changed since this mark, \
          and `/pi-revert {CONFIRM_ARG}` to restore it.",
+        created.id,
         describe_scope(&repo)
     )))
 }
@@ -432,18 +518,19 @@ fn run_pi_revert(
     worktree: Option<&Worktree>,
 ) -> Result<SlashCommandOutput, String> {
     let worktree = worktree.ok_or("/pi-revert requires an open worktree")?;
-    let repo = discover_repo(&worktree.root_path())?;
+    let executor = WasmGitExecutor;
+    let repo = discover_repo(&executor, &worktree.root_path())?;
 
-    let refs = list_snapshot_refs(&repo)?;
-    let entries = read_snapshot_metadata(&repo)?;
+    let refs = list_snapshot_refs(&executor, &repo)?;
+    let entries = read_snapshot_metadata(&executor, &repo)?;
     let (target_arg, confirmed) = parse_revert_args(args)?;
     let target = resolve_revert_target(target_arg.as_deref(), &entries, &refs)?;
     let label = describe_target(&target);
     let ref_name = snapshot_ref(target.id);
 
-    let tree = git_line(&repo.toplevel, &["rev-parse", &ref_name])?;
-    let snapshot = snapshot_entries(&repo, &tree)?;
-    let current = worktree_entries(&repo)?;
+    let tree = git_line(&executor, &repo.toplevel, &["rev-parse", &ref_name])?;
+    let snapshot = snapshot_entries(&executor, &repo, &tree)?;
+    let current = worktree_entries(&executor, &repo)?;
     let diff = diff_snapshots(&snapshot, &current, &repo.scope);
 
     if diff.is_empty() {
@@ -465,8 +552,8 @@ fn run_pi_revert(
         )));
     }
 
-    let safety_id = create_safety_snapshot(&repo)?;
-    apply_snapshot_revert(&repo, &tree, &diff)?;
+    let safety_id = create_safety_snapshot(&executor, &repo)?;
+    apply_snapshot_revert(&executor, &repo, &tree, &diff)?;
 
     Ok(text_output(format!(
         "Reverted the worktree to {label} ({count} path(s)):\n{listing}\n\n\
@@ -480,9 +567,10 @@ fn run_pi_revert_all(
     worktree: Option<&Worktree>,
 ) -> Result<SlashCommandOutput, String> {
     let worktree = worktree.ok_or("/pi-revert-all requires an open worktree")?;
-    let repo = discover_repo(&worktree.root_path())?;
+    let executor = WasmGitExecutor;
+    let repo = discover_repo(&executor, &worktree.root_path())?;
 
-    let changes = list_changes(&repo)?;
+    let changes = list_changes(&executor, &repo)?;
     if changes.is_empty() {
         return Ok(text_output("No uncommitted changes to revert."));
     }
@@ -502,7 +590,7 @@ fn run_pi_revert_all(
         )));
     }
 
-    apply_revert_plan(&repo.toplevel, &plan)?;
+    apply_revert_plan(&executor, &repo.toplevel, &plan)?;
 
     Ok(text_output(format!(
         "Reverted {count} path(s) to HEAD:\n{listing}"
@@ -510,6 +598,9 @@ fn run_pi_revert_all(
 }
 
 zed_extension_api::register_extension!(ZedPi);
+
+#[cfg(test)]
+mod fixture_tests;
 
 #[cfg(test)]
 mod tests {

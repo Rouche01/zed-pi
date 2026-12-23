@@ -33,9 +33,9 @@ export async function git(cwd: string, args: string[]): Promise<string> {
   return result.stdout;
 }
 
-export async function makeRepo(prefix = "zed-pi-test-"): Promise<string> {
+export async function makeRepo(prefix = "zed-pi-test-", initArgs: string[] = []): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  await git(dir, ["init", "-q"]);
+  await git(dir, ["init", "-q", ...initArgs]);
   await git(dir, ["config", "user.email", "test@example.com"]);
   await git(dir, ["config", "user.name", "Test"]);
   return dir;
