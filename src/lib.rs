@@ -1,3 +1,6 @@
+mod changes;
+
+use changes::{parse_status, plan_revert, PathChange, RevertPlan};
 use zed_extension_api::{process::Command, Extension, SlashCommand, SlashCommandOutput, Worktree};
 
 struct ZedPi;
@@ -47,56 +50,83 @@ fn run_pi_context(worktree: Option<&Worktree>) -> Result<SlashCommandOutput, Str
     ))
 }
 
+/// Run `git -C <root> <args>`, returning stdout on success.
+fn git(root: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args.iter().copied())
+        .output()
+        .map_err(|error| format!("Failed to run `git {}`: {error}", args.join(" ")))?;
+
+    if output.status != Some(0) {
+        return Err(format!(
+            "`git {}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+
+    Ok(output.stdout)
+}
+
+/// Every uncommitted change in `root`: staged, unstaged, and untracked.
+fn list_changes(root: &str) -> Result<Vec<PathChange>, String> {
+    let stdout = git(
+        root,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    )?;
+    Ok(parse_status(&stdout))
+}
+
+/// Apply a revert plan: restore tracked paths from `HEAD`, then delete
+/// untracked paths.
+fn apply_revert_plan(root: &str, plan: &RevertPlan) -> Result<(), String> {
+    if !plan.restore.is_empty() {
+        let mut args: Vec<&str> = vec!["restore", "--source=HEAD", "--staged", "--worktree", "--"];
+        args.extend(plan.restore.iter().map(String::as_str));
+        git(root, &args)?;
+    }
+
+    if !plan.clean.is_empty() {
+        let mut args: Vec<&str> = vec!["clean", "-f", "-d", "--"];
+        args.extend(plan.clean.iter().map(String::as_str));
+        git(root, &args)?;
+    }
+
+    Ok(())
+}
+
+/// Format the enumerated changes the same way for previews and reports.
+fn format_changes(changes: &[PathChange]) -> String {
+    changes
+        .iter()
+        .map(PathChange::label)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn run_pi_revert(worktree: Option<&Worktree>) -> Result<SlashCommandOutput, String> {
     let worktree = worktree.ok_or("/pi-revert requires an open worktree")?;
     let root = worktree.root_path();
 
-    let diff_output = Command::new("git")
-        .args(["-C", &root, "diff", "--name-only"])
-        .output()
-        .map_err(|e| format!("Failed to run git diff: {e}"))?;
-
-    let files: Vec<String> = std::str::from_utf8(&diff_output.stdout)
-        .map_err(|e| format!("Invalid git output: {e}"))?
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(String::from)
-        .collect();
-
-    if files.is_empty() {
+    let changes = list_changes(&root)?;
+    if changes.is_empty() {
         return Ok(SlashCommandOutput {
             sections: vec![],
             text: "No uncommitted changes to revert.".to_string(),
         });
     }
 
-    let mut restore = Command::new("git");
-    restore = restore
-        .arg("-C")
-        .arg(&root)
-        .arg("restore")
-        .arg("--source=HEAD")
-        .arg("--worktree")
-        .arg("--");
-    for file in &files {
-        restore = restore.arg(file);
-    }
-
-    let restore_output = restore
-        .output()
-        .map_err(|e| format!("Failed to run git restore: {e}"))?;
-
-    if restore_output.status != Some(0) {
-        let stderr = String::from_utf8_lossy(&restore_output.stderr);
-        return Err(format!("git restore failed: {stderr}"));
-    }
+    let plan = plan_revert(&changes)?;
+    apply_revert_plan(&root, &plan)?;
 
     Ok(SlashCommandOutput {
         sections: vec![],
         text: format!(
-            "Reverted {} file(s) to HEAD:\n{}",
-            files.len(),
-            files.join("\n")
+            "Reverted {} path(s) to HEAD:\n{}",
+            plan.path_count(),
+            format_changes(&changes)
         ),
     })
 }
