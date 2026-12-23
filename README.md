@@ -42,12 +42,32 @@ Add `pi-acp` as an agent server and enable embedded editor context so selected c
 | Command | What it does |
 | --- | --- |
 | `/pi-context` | Inserts the project Pi context from `.pi/prompts/zed-pi.md` (or `.pi/prompts/context.md`, `.pi/zed-pi-context.md`). |
-| `/pi-revert-all` | Prints every uncommitted path (staged, unstaged, untracked) and **reverts nothing**. Add the argument `confirm` (`/pi-revert-all confirm`) to restore tracked paths to `HEAD` and delete untracked ones. Refuses while files are unmerged. |
-| `/pi-revert` | Reserved for reverting a single Pi turn. It currently refuses: no per-turn snapshot is recorded yet, and it will not fall back to a blanket revert. |
+| `/pi-mark` | Snapshots the worktree (tracked and untracked files, minus ignored ones) into a git tree under `refs/pi/snapshots/<id>`. Run it **before** letting Pi edit. |
+| `/pi-revert` | Previews what changed since the last snapshot and reverts nothing. `/pi-revert confirm` restores those paths from the snapshot, including files Pi created (removed) and deleted (brought back). Refuses when no snapshot exists. |
+| `/pi-revert-all` | Previews every uncommitted path (staged, unstaged, untracked) and reverts nothing. `/pi-revert-all confirm` restores tracked paths to `HEAD` and deletes untracked ones. Refuses while files are unmerged. |
 
-`/pi-revert-all` is the intentional, blunt instrument: it restores the whole
-worktree to `HEAD`, including your own edits, which is why it needs an explicit
-`confirm` and always lists what it will touch first.
+### Reverting one Pi turn
+
+```text
+/pi-mark          # before Pi starts
+...               # Pi edits files
+/pi-revert        # preview: what changed since the mark?
+/pi-revert confirm
+```
+
+`/pi-revert` restores the *marked*, not `HEAD`-relative, state, so it keeps your
+own uncommitted work that existed before the mark and still works if `HEAD`
+moved in the meantime. It only touches the worktree — the git index is left as
+you left it, and submodules are not compared.
+
+Snapshots live in git rather than in plain files because the extension cannot
+write files: list them with `git for-each-ref refs/pi/snapshots/` and drop one
+with `git update-ref -d refs/pi/snapshots/<id>`. Git keeps their objects alive,
+so prune old snapshots if the repository grows.
+
+`/pi-revert-all` is the blunt instrument: it restores the whole worktree to
+`HEAD`, including your own edits, which is why it needs an explicit `confirm`
+and always lists what it will touch first.
 
 ## Development
 

@@ -14,8 +14,12 @@ requires_argument = false
 description = "Revert every uncommitted change to HEAD (preview first; add `confirm` to apply)"
 requires_argument = false
 
+[slash_commands.pi-mark]
+description = "Snapshot the worktree so /pi-revert can undo the next Pi turn"
+requires_argument = false
+
 [slash_commands.pi-revert]
-description = "Revert just the last Pi turn (needs a Pi snapshot; not available yet)"
+description = "Revert changes made since the last /pi-mark snapshot (preview first; add `confirm` to apply)"
 requires_argument = false
 
 # Required so the extension can run git commands for /pi-revert-all.
