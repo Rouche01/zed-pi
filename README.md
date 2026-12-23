@@ -1,10 +1,11 @@
 # zed-pi
 
-A Zed editor extension that makes the [Pi coding agent](https://github.com/earendil-works/pi) feel right at home.
+Two extensions, one contract, for using the [Pi coding agent](https://github.com/earendil-works/pi) inside Zed:
 
-- Select code in Zed and ask Pi about it.
-- Open a persistent chat panel using Zed's native agent view.
-- Revert uncommitted changes deliberately, with a preview before anything is destroyed.
+- **Zed extension** (Rust/WASM): `/pi-context` inserts project context, `/pi-mark` snapshots the worktree, and `/pi-revert` / `/pi-revert-all` revert with a preview before anything is destroyed.
+- **Pi extension** (TypeScript package): takes an automatic worktree snapshot before every turn that edits files and ties it to the user message that started the turn, lists snapshots with `/snapshots`, and reverts with `/undo-turn` right from Zed's agent panel.
+
+Both halves read and write the same git artefacts defined in [`docs/snapshot-format.md`](./docs/snapshot-format.md): snapshot trees under `refs/pi/snapshots/<nnnn>` and an optional metadata blob at `refs/pi/meta`. Neither half requires the other — the Zed extension also works with manual `/pi-mark` snapshots — but together they give you automatic per-turn snapshots and two revert paths.
 
 `zed-pi` does **not** replace the ACP bridge. It works alongside [`pi-acp`](https://github.com/svkozak/pi-acp), which already connects Zed's agent panel to Pi over the [Agent Client Protocol](https://agentclientprotocol.com/overview/introduction).
 
@@ -13,6 +14,34 @@ A Zed editor extension that makes the [Pi coding agent](https://github.com/earen
 - [Zed](https://zed.dev) with external agent support.
 - [Pi](https://github.com/earendil-works/pi) installed and configured.
 - [`pi-acp`](https://github.com/svkozak/pi-acp) installed or reachable via `npx`.
+
+## Install
+
+### Zed extension
+
+Install it as a dev extension from this checkout: open the command palette, run `zed: install dev extension`, and choose this directory. Zed builds the WASM module itself; `make install-local` builds locally and prints the same reminder.
+
+CI in this repository formats, lints, tests, and builds on the host (`cargo build`) only. It does not publish to the Zed extension registry, so installing as a dev extension is currently the way to use it.
+
+### Pi package (user-level)
+
+Install the Pi extension as a **user-level** Pi package:
+
+```bash
+pi install git:github.com/Rouche01/zed-pi@v0.1.0
+```
+
+The repository's root `package.json` is a Pi package manifest pointing at `pi/extensions/pi-snapshots.ts`.
+
+For local development, install this checkout directly:
+
+```bash
+pi install /path/to/zed-pi
+```
+
+> **Why user-level?** Project-local `.pi/extensions` only load after the project is trusted, and Pi cannot show the trust prompt when it runs under `pi-acp` (RPC mode). A project-local copy therefore silently never loads in Zed; a user-level package always does.
+
+Check that it loaded with `pi list`. Automatic snapshots are on by default whenever the session runs inside a git repository; disable them for one run with the `--no-pi-snapshots` flag.
 
 ## Zed settings
 
@@ -39,14 +68,47 @@ Add `pi-acp` as an agent server and enable embedded editor context so selected c
 
 ## Slash commands
 
+Zed-side commands come from the Zed extension and run `git` directly:
+
 | Command | What it does |
 | --- | --- |
 | `/pi-context` | Inserts the project Pi context from `.pi/prompts/zed-pi.md` (or `.pi/prompts/context.md`, `.pi/zed-pi-context.md`). |
-| `/pi-mark` | Snapshots the worktree (tracked and untracked files, minus ignored ones) into a git tree under `refs/pi/snapshots/<id>`. Run it **before** letting Pi edit. |
-| `/pi-revert` | Previews the diff against a snapshot and reverts nothing; lists every snapshot it knows about. Target defaults to the newest Pi turn snapshot; `/pi-revert 0003` picks one explicitly. `/pi-revert 0003 confirm` (or `/pi-revert confirm`) restores those paths, taking a safety snapshot of the current files first. Refuses when no snapshot exists. |
-| `/pi-revert-all` | Previews every uncommitted path (staged, unstaged, untracked) and reverts nothing. `/pi-revert-all confirm` restores tracked paths to `HEAD` and deletes untracked ones. Refuses while files are unmerged. |
+| `/pi-mark` | Snapshots the worktree (tracked and untracked non-ignored files in the open worktree's scope) into a git tree under `refs/pi/snapshots/<id>`. Run it **before** letting Pi edit when the Pi package is not installed. |
+| `/pi-revert [<id>] [confirm]` | Previews the diff against a snapshot and reverts nothing; the preview also lists every snapshot it knows about. No id targets the newest Pi turn snapshot; an explicit id such as `0003` or `#0003` picks any snapshot, including safety ones. `/pi-revert 0003 confirm` (or `/pi-revert confirm`) restores those paths, taking a safety snapshot of the current files first. Refuses when no snapshot exists. |
+| `/pi-revert-all [confirm]` | Previews every uncommitted path (staged, unstaged, untracked) and reverts nothing. `/pi-revert-all confirm` restores tracked paths to `HEAD` and deletes untracked ones. Refuses while files are unmerged. |
 
-### Reverting one Pi turn
+Pi-side commands are registered by the Pi extension and appear in Zed's agent-panel slash menu because `pi-acp` forwards Pi's `get_commands` output:
+
+| Command | What it does |
+| --- | --- |
+| `/snapshots` | Lists recorded snapshots with kind, time, entry id and message preview. |
+| `/undo-turn [n\|#id]` | Reverts the worktree to a snapshot: by default the newest turn snapshot. `n` selects the n-th newest turn (`1` = newest); `#id` targets any snapshot id, including safety snapshots. Always previews first in a confirmation dialog rendered by Zed as a permission dialog, and takes a safety snapshot of the current files before changing anything. |
+
+## Reverting one Pi turn
+
+1. Install the Pi package user-level (see [Install](#install)) and configure `pi-acp` as above.
+2. Let a turn that changes files run. Snapshots are created lazily, just before the first `edit`, `write`, or `bash` tool call of the turn; a turn that only reads files creates none.
+3. Revert it from either side.
+
+### Path A — agent panel: `/undo-turn`
+
+```text
+/undo-turn          # newest turn snapshot: preview dialog -> confirm
+/undo-turn 2        # second-newest turn
+/undo-turn #0004    # an explicit snapshot id (for example a safety snapshot)
+```
+
+The Pi extension computes the same diff the Zed extension does, shows it with `ctx.ui.confirm` (Zed renders it as a permission dialog with buttons), and after you approve it takes a safety snapshot and restores/deletes the listed paths. The result names the safety snapshot so the revert can itself be undone.
+
+### Path B — Zed: `/pi-revert`
+
+```text
+/pi-revert                  # preview newest turn snapshot + list all snapshots
+/pi-revert 0003 confirm     # apply snapshot 0003
+/pi-revert #0003 confirm    # same, hash form
+```
+
+`/pi-revert` needs no Pi extension: metadata labels come from `refs/pi/meta` when present, and manual `/pi-mark` snapshots work the same way:
 
 ```text
 /pi-mark          # before Pi starts
@@ -55,32 +117,59 @@ Add `pi-acp` as an agent server and enable embedded editor context so selected c
 /pi-revert confirm
 ```
 
-`/pi-revert` restores the *marked*, not `HEAD`-relative, state, so it keeps your
-own uncommitted work that existed before the mark and still works if `HEAD`
-moved in the meantime. It only touches the worktree — the git index is left as
-you left it, and submodules are not compared.
+Snapshot reverts restore the *snapshot* state, not `HEAD`: your own uncommitted work from before the snapshot survives, and they still work if `HEAD` moved in the meantime. `/pi-revert-all` is the blunt instrument that resets the whole worktree to `HEAD`, including your own edits — which is why it always previews first and needs `confirm`.
 
-Snapshots live in git rather than in plain files because the extension cannot
-write files: list them with `git for-each-ref refs/pi/snapshots/` and drop one
-with `git update-ref -d refs/pi/snapshots/<id>`. Git keeps their objects alive,
-so prune old snapshots if the repository grows.
+## Safety-snapshot guarantee
 
-`/pi-revert-all` is the blunt instrument: it restores the whole worktree to
-`HEAD`, including your own edits, which is why it needs an explicit `confirm`
-and always lists what it will touch first.
+- **Nothing changes without explicit confirmation.** Zed-side reverts only act when the `confirm` argument is present; `/undo-turn` only acts after the confirmation dialog is approved. Previews are the default.
+- **Every revert is itself revertible.** Before writing anything, both sides snapshot the current worktree as a new ref. The result prints that safety snapshot's id; restore it with `/undo-turn #<safety id>` in the agent panel or `/pi-revert <safety id> confirm` in Zed.
+- **No snapshot means refuse.** Without any snapshot, `/pi-revert` and `/undo-turn` refuse with an explanation instead of falling back to a blanket `HEAD` revert. Use `/pi-revert-all` deliberately if that is what you want.
+- **No-op reverts write nothing.** If the worktree already matches the target, there is no safety snapshot and no writes.
+
+## Known limits
+
+Snapshot-based reverts (`/pi-revert`, `/undo-turn`):
+
+- Restore the **worktree only**. The real git index is never modified, so staged content stays as you left it.
+- Skip submodules (gitlinks) in comparisons and restores.
+- Never capture, compare, delete, or restore ignored files.
+- Empty directories are not tracked by git and may remain after files are deleted.
+- The metadata `preview` stores up to 60 characters of the user's message in a git object; anyone who can read the repository can read it.
+- Snapshot refs accumulate and are never deleted automatically. Remove one with `git update-ref -d refs/pi/snapshots/<id>`; metadata keeps at most the newest 50 entries, while refs stay usable by id.
+
+`/pi-revert-all` is HEAD-relative and does update the index (`git restore --staged --worktree`); it refuses while files are unmerged.
+
+## Deferred upstream wishes
+
+A per-message revert button in Zed's agent panel is not something an extension can add today:
+
+- `zed_extension_api` 0.3 exposes slash commands and worktree/git helpers, but no agent-panel UI API.
+- Pi runs headless behind `pi-acp`, so the Pi extension cannot render chat UI either.
+- pi-acp 0.0.36 advertises only `list`, `close`, and `delete` under `sessionCapabilities`, and Zed's ACP client has no `session/fork` support.
+
+What would unblock it:
+
+- **Zed core**: render a per-message rewind control for ACP sessions and add ACP `session/fork` client support.
+- **pi-acp**: advertise `sessionCapabilities.fork` and implement `unstable_forkSession` with an entry-point parameter so a fork can target a specific message.
+
+The shared metadata already records the user-message `entryId` for every turn (alongside `turnIndex`, `timestamp`, `preview`, and `scope`), and both sides tolerate unknown or missing fields. Once those upstream pieces land, a `session_before_fork` hook can restore the snapshot matching the forked entry — the same pattern as Pi's `git-checkpoint` example — without changing the snapshot format.
 
 ## Development
 
 ```bash
-cd zed-pi
-cargo build
+cargo fmt --check
+cargo clippy -- -D warnings
 cargo test
+cargo build
+node --test pi/test/*.test.ts
 ```
+
+Node 24 runs the TypeScript tests directly with no dependencies. Both test suites build scratch repositories from `fixtures/cases.json` and assert identical snapshot trees, diffs, preview text, and post-revert `git status`; see [`docs/snapshot-format.md`](./docs/snapshot-format.md) for the shared contract and fixture format. The Pi package lives in [`pi/`](./pi/README.md).
 
 ## Project plan
 
-See [PLAN.md](./PLAN.md).
+See [PLAN.md](./PLAN.md) for the bootstrap roadmap and [the Pi snapshot plan](./.pi/plans/pi-side-snapshot-extension-for-chat-point-revert.md) for the chat-point revert design.
 
 ## License
 
-MIT
+MIT — see [LICENSE](./LICENSE).

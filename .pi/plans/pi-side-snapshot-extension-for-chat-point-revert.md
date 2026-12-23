@@ -61,7 +61,7 @@ zed-pi/
 └── fixtures/                scratch repos both implementations test against
 ```
 
-Why not a separate repo: both halves share one contract (ref namespace, snapshot recipe, metadata schema, entry-id labels) and one release; splitting would duplicate contract docs or need a third package and would let the two drift. A root `package.json` with a `pi` manifest lets `pi install git:github.com/Rouche01/zed-pi@v1` work without npm publication, and user-level installation is required anyway because project-local extensions do not load under pi-acp. Accepted cost: polyglot repo, and the `zed-pi` name underselling the Pi package.
+Why not a separate repo: both halves share one contract (ref namespace, snapshot recipe, metadata schema, entry-id labels) and one release; splitting would duplicate contract docs or need a third package and would let the two drift. A root `package.json` with a `pi` manifest lets `pi install git:github.com/Rouche01/zed-pi@v0.1.0` work without npm publication, and user-level installation is required anyway because project-local extensions do not load under pi-acp. Accepted cost: polyglot repo, and the `zed-pi` name underselling the Pi package.
 
 ## Fit and constraints
 
@@ -70,7 +70,7 @@ Why not a separate repo: both halves share one contract (ref namespace, snapshot
 - `/pi-revert` keeps its refusal when no snapshot exists and keeps preview-then-`confirm` for every target, including ids chosen from completions.
 - `/undo-turn` must go through `ctx.ui.confirm` before writing anything; no silent restore path anywhere.
 - `extension.toml` command ids and `run_pi_revert_all` behaviour are out of scope; only `/pi-revert` gains an id argument and richer completions.
-- The Pi extension must be opt-in (skip when not a git repo or `ctx.isProjectTrusted()` is false) and must never touch ignored files or the real index.
+- The Pi extension must be opt-out (`--no-pi-snapshots`), skip when not in a git repository, and must never touch ignored files or the real index. It reads no project-local configuration, and Pi cannot grant project trust in RPC mode, so a `ctx.isProjectTrusted()` gate would silently disable snapshots under pi-acp (see `docs/snapshot-format.md`).
 
 ## Risks and edge cases
 
@@ -95,7 +95,7 @@ Why not a separate repo: both halves share one contract (ref namespace, snapshot
 - [x] Implement `pi/extensions/pi-snapshots.ts`: lazy snapshot before the first mutating tool call, metadata blob ref keyed by the turn's user-message `entryId` with `preview`, trust/opt-in handling, `/snapshots` listing, and `/undo-turn [n|id]` with `ctx.ui.confirm`, safety snapshot, and restore via the shared recipe.
 - [x] Extend `/pi-revert` in `src/lib.rs` to accept a snapshot id, populate `complete_slash_command_argument` from the metadata ref with turn labels, and take a pre-restore safety snapshot before applying.
 - [x] Add fixture tests running the Rust and TypeScript implementations against the same scratch repos, asserting identical trees, diffs, preview text, and post-revert `git status`.
-- [ ] Update `README.md` for the two install paths, both revert paths (`/undo-turn` in the agent panel, `/pi-revert` in Zed), the safety-snapshot guarantee, and the deferred upstream wishes; then tag one release covering both artifacts.
+- [x] Update `README.md` for the two install paths, both revert paths (`/undo-turn` in the agent panel, `/pi-revert` in Zed), the safety-snapshot guarantee, and the deferred upstream wishes; then tag one release covering both artifacts.
 
 ## Verification results (todo 1, done)
 
