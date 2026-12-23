@@ -10,11 +10,15 @@ repository = "https://github.com/Rouche01/zed-pi"
 description = "Insert project Pi context from .pi/prompts/zed-pi.md"
 requires_argument = false
 
-[slash_commands.pi-revert]
-description = "Revert uncommitted changes from the last Pi turn"
+[slash_commands.pi-revert-all]
+description = "Revert every uncommitted change to HEAD (preview first; add `confirm` to apply)"
 requires_argument = false
 
-# Required so the extension can run git commands for /pi-revert.
+[slash_commands.pi-revert]
+description = "Revert just the last Pi turn (needs a Pi snapshot; not available yet)"
+requires_argument = false
+
+# Required so the extension can run git commands for /pi-revert-all.
 [[capabilities]]
 kind = "process:exec"
 command = "git"

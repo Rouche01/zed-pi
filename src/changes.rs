@@ -210,6 +210,27 @@ pub fn plan_revert(changes: &[PathChange]) -> Result<RevertPlan, String> {
     Ok(plan)
 }
 
+/// Keep only the changes that fall inside `scope`, a repository-root-relative
+/// directory prefix such as `"packages/app/"` (empty at the repository root).
+///
+/// A rename is kept when either side of it is inside the scope, because
+/// undoing it has to touch both paths.
+pub fn scope_changes(changes: Vec<PathChange>, scope: &str) -> Vec<PathChange> {
+    if scope.is_empty() {
+        return changes;
+    }
+    changes
+        .into_iter()
+        .filter(|change| {
+            change.path.starts_with(scope)
+                || change
+                    .orig_path
+                    .as_deref()
+                    .is_some_and(|orig| orig.starts_with(scope))
+        })
+        .collect()
+}
+
 /// The action a revert performs for `change`.
 pub fn revert_action(change: &PathChange) -> RevertAction {
     match change.kind() {
@@ -418,5 +439,44 @@ mod tests {
         assert_eq!(changes[0].label(), " M src/lib.rs");
         assert_eq!(changes[1].label(), "R  new.rs <- old.rs");
         assert_eq!(changes[2].label(), "?? tmp/x");
+    }
+
+    #[test]
+    fn scoping_keeps_only_changes_inside_the_worktree() {
+        let changes = porcelain(&[
+            " M packages/app/main.rs",
+            " M packages/other/lib.rs",
+            "?? packages/app/notes.txt",
+            "R  packages/app/new.rs",
+            "packages/other/old.rs",
+            "A  root_level.txt",
+        ]);
+
+        let scoped = scope_changes(changes, "packages/app/");
+        let paths: Vec<&str> = scoped.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "packages/app/main.rs",
+                "packages/app/notes.txt",
+                "packages/app/new.rs",
+            ]
+        );
+        assert_eq!(
+            scoped[2].orig_path.as_deref(),
+            Some("packages/other/old.rs")
+        );
+    }
+
+    #[test]
+    fn empty_scope_keeps_every_change() {
+        let changes = porcelain(&[" M a.txt", "?? b.txt"]);
+        assert_eq!(scope_changes(changes, "").len(), 2);
+    }
+
+    #[test]
+    fn scope_does_not_match_a_sibling_directory_with_the_same_prefix() {
+        let changes = porcelain(&[" M packages/app-extra/main.rs"]);
+        assert!(scope_changes(changes, "packages/app/").is_empty());
     }
 }
