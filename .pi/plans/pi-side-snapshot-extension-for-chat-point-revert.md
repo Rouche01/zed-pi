@@ -91,7 +91,7 @@ Why not a separate repo: both halves share one contract (ref namespace, snapshot
 
 - [x] Run the runtime spike: install a logging Pi extension user-level, open a thread in Zed via pi-acp, and confirm `turn_start`/`tool_call` fire and that a Pi extension command plus `ctx.ui.confirm` appear in Zed's UI; record results.
 - [x] Write `docs/snapshot-format.md` defining `refs/pi/snapshots/*`, the snapshot and restore recipes, and the metadata blob-ref schema (`sessionId`, `entryId`, `turnIndex`, `timestamp`, `ref`, `scope`, `preview`).
-- [ ] Restructure the repo for two artifacts: `pi/` package, root `package.json` Pi manifest, `.gitignore` entries, a TypeScript CI job beside the Rust checks, and user-level install instructions.
+- [x] Restructure the repo for two artifacts: `pi/` package, root `package.json` Pi manifest, `.gitignore` entries, a TypeScript CI job beside the Rust checks, and user-level install instructions.
 - [ ] Implement `pi/extensions/pi-snapshots.ts`: lazy snapshot before the first mutating tool call, metadata blob ref keyed by the turn's user-message `entryId` with `preview`, trust/opt-in handling, `/snapshots` listing, and `/undo-turn [n|id]` with `ctx.ui.confirm`, safety snapshot, and restore via the shared recipe.
 - [ ] Extend `/pi-revert` in `src/lib.rs` to accept a snapshot id, populate `complete_slash_command_argument` from the metadata ref with turn labels, and take a pre-restore safety snapshot before applying.
 - [ ] Add fixture tests running the Rust and TypeScript implementations against the same scratch repos, asserting identical trees, diffs, preview text, and post-revert `git status`.
