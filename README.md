@@ -43,7 +43,7 @@ Add `pi-acp` as an agent server and enable embedded editor context so selected c
 | --- | --- |
 | `/pi-context` | Inserts the project Pi context from `.pi/prompts/zed-pi.md` (or `.pi/prompts/context.md`, `.pi/zed-pi-context.md`). |
 | `/pi-mark` | Snapshots the worktree (tracked and untracked files, minus ignored ones) into a git tree under `refs/pi/snapshots/<id>`. Run it **before** letting Pi edit. |
-| `/pi-revert` | Previews what changed since the last snapshot and reverts nothing. `/pi-revert confirm` restores those paths from the snapshot, including files Pi created (removed) and deleted (brought back). Refuses when no snapshot exists. |
+| `/pi-revert` | Previews the diff against a snapshot and reverts nothing; lists every snapshot it knows about. Target defaults to the newest Pi turn snapshot; `/pi-revert 0003` picks one explicitly. `/pi-revert 0003 confirm` (or `/pi-revert confirm`) restores those paths, taking a safety snapshot of the current files first. Refuses when no snapshot exists. |
 | `/pi-revert-all` | Previews every uncommitted path (staged, unstaged, untracked) and reverts nothing. `/pi-revert-all confirm` restores tracked paths to `HEAD` and deletes untracked ones. Refuses while files are unmerged. |
 
 ### Reverting one Pi turn

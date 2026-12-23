@@ -19,7 +19,7 @@ description = "Snapshot the worktree so /pi-revert can undo the next Pi turn"
 requires_argument = false
 
 [slash_commands.pi-revert]
-description = "Revert changes made since the last /pi-mark snapshot (preview first; add `confirm` to apply)"
+description = "Revert the worktree to a snapshot: /pi-revert [<id>] [confirm] (preview first)"
 requires_argument = false
 
 # Required so the extension can run git commands for /pi-revert-all.

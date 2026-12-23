@@ -133,6 +133,247 @@ pub fn snapshot_ref(id: u32) -> String {
     format!("{SNAPSHOT_REF_PREFIX}{id:04}")
 }
 
+/// Ref holding the metadata blob written by the Pi extension.
+pub const META_REF: &str = "refs/pi/meta";
+
+/// One labelled snapshot read from the metadata blob (`refs/pi/meta`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotMeta {
+    pub ref_name: String,
+    /// `"turn"`, `"safety"` or `"manual"`.
+    pub kind: String,
+    pub entry_id: Option<String>,
+    pub turn_index: Option<i64>,
+    pub timestamp: i64,
+    pub preview: String,
+}
+
+/// A resolved revert target: the snapshot id and its metadata, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevertTarget {
+    pub id: u32,
+    pub meta: Option<SnapshotMeta>,
+}
+
+fn parse_snapshot_id(ref_name: &str) -> Option<u32> {
+    ref_name
+        .strip_prefix(SNAPSHOT_REF_PREFIX)?
+        .parse::<u32>()
+        .ok()
+}
+
+/// Tolerant reader for the metadata blob: bad input means "no metadata".
+pub fn parse_metadata(json: &str) -> Vec<SnapshotMeta> {
+    use zed_extension_api::serde_json;
+
+    let value: serde_json::Value = match serde_json::from_str(json) {
+        Ok(value) => value,
+        Err(_) => return Vec::new(),
+    };
+    if value
+        .get("version")
+        .and_then(serde_json::Value::as_u64)
+        .is_some_and(|version| version > 1)
+    {
+        return Vec::new();
+    }
+    let Some(entries) = value.get("entries").and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+
+    let mut parsed = Vec::new();
+    for entry in entries {
+        let Some(ref_name) = entry.get("ref").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if parse_snapshot_id(ref_name).is_none() {
+            continue;
+        }
+        let kind = match entry.get("kind").and_then(serde_json::Value::as_str) {
+            Some("turn") => "turn",
+            Some("safety") => "safety",
+            _ => "manual",
+        };
+        parsed.push(SnapshotMeta {
+            ref_name: ref_name.to_string(),
+            kind: kind.to_string(),
+            entry_id: entry
+                .get("entryId")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            turn_index: entry.get("turnIndex").and_then(serde_json::Value::as_i64),
+            timestamp: entry
+                .get("timestamp")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0),
+            preview: entry
+                .get("preview")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        });
+    }
+    parsed
+}
+
+/// Resolve a user-supplied target (`None` = newest turn snapshot) against the
+/// existing snapshot refs and the metadata entries.
+///
+/// * `None` or empty -> newest `kind: "turn"` entry whose ref exists, falling
+///   back to the newest snapshot ref; safety snapshots are never chosen by
+///   default.
+/// * `"0003"` or `"#0003"` -> that snapshot id, which must exist.
+pub fn resolve_revert_target(
+    target: Option<&str>,
+    entries: &[SnapshotMeta],
+    refs: &[String],
+) -> Result<RevertTarget, String> {
+    let meta_for = |ref_name: &str| -> Option<SnapshotMeta> {
+        entries
+            .iter()
+            .find(|entry| entry.ref_name == ref_name)
+            .cloned()
+    };
+
+    let arg = target.map(str::trim).filter(|value| !value.is_empty());
+    match arg {
+        None => {
+            let newest_turn = entries
+                .iter()
+                .rev()
+                .find(|entry| {
+                    entry.kind == "turn" && refs.iter().any(|name| name == &entry.ref_name)
+                })
+                .cloned();
+            if let Some(meta) = newest_turn {
+                let id = parse_snapshot_id(&meta.ref_name).ok_or_else(|| {
+                    format!("Invalid snapshot ref in metadata: {}", meta.ref_name)
+                })?;
+                return Ok(RevertTarget {
+                    id,
+                    meta: Some(meta),
+                });
+            }
+            let latest = latest_snapshot_id(refs).ok_or_else(|| {
+                "No Pi snapshot found, so there is nothing to revert to.\n\n\
+                 Run `/pi-mark` before Pi starts a turn, or let a Pi turn edit files so its \
+                 snapshot is recorded. To discard every uncommitted change instead, use \
+                 `/pi-revert-all`."
+                    .to_string()
+            })?;
+            let meta = meta_for(&snapshot_ref(latest));
+            Ok(RevertTarget { id: latest, meta })
+        }
+        Some(arg) => {
+            let digits = arg.strip_prefix('#').unwrap_or(arg);
+            if digits.is_empty() || !digits.chars().all(|character| character.is_ascii_digit()) {
+                return Err(format!(
+                    "`{arg}` is not a snapshot id. Usage: `/pi-revert [<id>] [confirm]`."
+                ));
+            }
+            let id: u32 = digits
+                .parse()
+                .map_err(|_| format!("`{arg}` is not a snapshot id."))?;
+            let ref_name = snapshot_ref(id);
+            if !refs.iter().any(|name| name == &ref_name) {
+                return Err(format!(
+                    "Snapshot {id:04} does not exist. Run `/pi-revert` to preview the newest \
+                     snapshot and list the available ones."
+                ));
+            }
+            let meta = meta_for(&ref_name);
+            Ok(RevertTarget { id, meta })
+        }
+    }
+}
+
+/// Format epoch milliseconds as `YYYY-MM-DD HH:MM UTC`.
+pub fn format_utc(epoch_ms: i64) -> String {
+    if epoch_ms <= 0 {
+        return "(unknown time)".to_string();
+    }
+    let seconds = epoch_ms.div_euclid(1000);
+    let days = seconds.div_euclid(86_400);
+    let rest = seconds.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        rest / 3600,
+        (rest % 3600) / 60
+    )
+}
+
+/// Days since 1970-01-01 to a civil (year, month, day) date in UTC.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    (year, month as u32, day as u32)
+}
+
+fn describe_meta(id: u32, meta: Option<&SnapshotMeta>) -> String {
+    let Some(meta) = meta else {
+        return format!("{id:04} · unlabelled");
+    };
+    let mut parts: Vec<String> = Vec::new();
+    match meta.kind.as_str() {
+        "turn" => {
+            parts.push("turn".to_string());
+            if meta.timestamp > 0 {
+                parts.push(format_utc(meta.timestamp));
+            }
+            if let Some(index) = meta.turn_index {
+                parts.push(format!("turn #{index}"));
+            }
+            if !meta.preview.is_empty() {
+                parts.push(format!("\"{}\"", meta.preview));
+            }
+        }
+        "safety" => {
+            parts.push("safety".to_string());
+            if !meta.preview.is_empty() {
+                parts.push(format!("\"{}\"", meta.preview));
+            }
+        }
+        _ => parts.push("manual".to_string()),
+    }
+    format!("{id:04} · {}", parts.join(" · "))
+}
+
+/// Label for the target, e.g. `snapshot 0003 · turn · 2026-07-19 12:46 UTC · "fix bug"`.
+pub fn describe_target(target: &RevertTarget) -> String {
+    format!(
+        "snapshot {}",
+        describe_meta(target.id, target.meta.as_ref())
+    )
+}
+
+/// Every existing snapshot as `(id, label)`, newest first, for listing.
+pub fn snapshot_labels(entries: &[SnapshotMeta], refs: &[String]) -> Vec<(u32, String)> {
+    let mut ids: Vec<u32> = refs
+        .iter()
+        .filter_map(|name| parse_snapshot_id(name))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter()
+        .rev()
+        .map(|id| {
+            let meta = entries
+                .iter()
+                .find(|entry| entry.ref_name == snapshot_ref(id));
+            (id, describe_meta(id, meta))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,5 +537,153 @@ mod tests {
         assert_eq!(snapshot_ref(1), "refs/pi/snapshots/0001");
         assert_eq!(snapshot_ref(42), "refs/pi/snapshots/0042");
         assert_eq!(snapshot_ref(12345), "refs/pi/snapshots/12345");
+    }
+
+    fn meta(ref_name: &str, kind: &str) -> SnapshotMeta {
+        SnapshotMeta {
+            ref_name: ref_name.to_string(),
+            kind: kind.to_string(),
+            entry_id: Some("8bb3e7c8".to_string()),
+            turn_index: Some(0),
+            timestamp: 1_798_029_962_737,
+            preview: "fix the revert bug".to_string(),
+        }
+    }
+
+    #[test]
+    fn parses_metadata_with_tolerance() {
+        assert!(parse_metadata("").is_empty());
+        assert!(parse_metadata("not json").is_empty());
+        assert!(parse_metadata("{\"version\": 2, \"entries\": []}").is_empty());
+        assert!(parse_metadata("{\"version\": 1, \"entries\": 3}").is_empty());
+
+        let entries = parse_metadata(
+            r#"{
+                "version": 1,
+                "entries": [
+                    {"ref": "refs/pi/snapshots/0001", "kind": "turn", "entryId": "8bb3e7c8",
+                     "turnIndex": 0, "timestamp": 1798029962737, "preview": "fix the revert bug"},
+                    {"ref": "refs/pi/snapshots/0002", "kind": "safety", "preview": "before revert"},
+                    {"ref": "refs/pi/snapshots/oops", "kind": "turn"},
+                    {"kind": "turn"}
+                ]
+            }"#,
+        );
+
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].kind, "turn");
+        assert_eq!(entries[0].turn_index, Some(0));
+        assert_eq!(entries[0].preview, "fix the revert bug");
+        assert_eq!(entries[1].kind, "safety");
+        assert_eq!(entries[1].entry_id, None);
+        assert_eq!(entries[1].turn_index, None);
+        assert_eq!(entries[1].timestamp, 0);
+    }
+
+    #[test]
+    fn formats_utc_timestamps() {
+        assert_eq!(format_utc(1_798_029_962_737), "2026-12-23 12:46 UTC");
+        assert_eq!(format_utc(1_000), "1970-01-01 00:00 UTC");
+        // Missing timestamps (0) and negative values are reported as unknown.
+        assert_eq!(format_utc(0), "(unknown time)");
+        assert_eq!(format_utc(-5), "(unknown time)");
+        // Leap day.
+        assert_eq!(format_utc(1_709_208_000_000), "2024-02-29 12:00 UTC");
+    }
+
+    #[test]
+    fn default_target_is_the_newest_turn_and_never_a_safety_snapshot() {
+        let refs = vec![snapshot_ref(1), snapshot_ref(2), snapshot_ref(3)];
+        let entries = vec![
+            meta(&snapshot_ref(1), "turn"),
+            meta(&snapshot_ref(2), "turn"),
+            meta(&snapshot_ref(3), "safety"),
+        ];
+
+        let target = resolve_revert_target(None, &entries, &refs).expect("should resolve");
+        assert_eq!(target.id, 2);
+        assert_eq!(target.meta.as_ref().map(|m| m.kind.as_str()), Some("turn"));
+    }
+
+    #[test]
+    fn default_target_falls_back_to_the_newest_ref_without_metadata() {
+        let refs = vec![snapshot_ref(4), snapshot_ref(9)];
+        let target = resolve_revert_target(None, &[], &refs).expect("should resolve");
+        assert_eq!(target.id, 9);
+        assert!(target.meta.is_none());
+    }
+
+    #[test]
+    fn explicit_targets_accept_plain_and_hash_ids_including_safety_snapshots() {
+        let refs = vec![snapshot_ref(1), snapshot_ref(3)];
+        let entries = vec![
+            meta(&snapshot_ref(1), "turn"),
+            meta(&snapshot_ref(3), "safety"),
+        ];
+
+        assert_eq!(
+            resolve_revert_target(Some("0001"), &entries, &refs)
+                .expect("plain id")
+                .id,
+            1
+        );
+        assert_eq!(
+            resolve_revert_target(Some("#0003"), &entries, &refs)
+                .expect("hash id")
+                .id,
+            3
+        );
+    }
+
+    #[test]
+    fn rejects_bad_targets_and_missing_snapshots() {
+        let refs = vec![snapshot_ref(1)];
+        let entries = vec![meta(&snapshot_ref(1), "turn")];
+
+        let missing = resolve_revert_target(Some("0007"), &entries, &refs)
+            .expect_err("missing snapshot must fail");
+        assert!(
+            missing.contains("Snapshot 0007 does not exist"),
+            "{missing}"
+        );
+
+        let junk =
+            resolve_revert_target(Some("latest"), &entries, &refs).expect_err("junk must fail");
+        assert!(junk.contains("not a snapshot id"), "{junk}");
+
+        let none = resolve_revert_target(None, &[], &[]).expect_err("no snapshots must fail");
+        assert!(none.contains("No Pi snapshot found"), "{none}");
+    }
+
+    #[test]
+    fn describes_targets_and_lists_snapshots_newest_first() {
+        let refs = vec![snapshot_ref(1), snapshot_ref(2), snapshot_ref(3)];
+        let entries = vec![
+            meta(&snapshot_ref(1), "turn"),
+            meta(&snapshot_ref(2), "safety"),
+        ];
+
+        let target = resolve_revert_target(Some("0001"), &entries, &refs).expect("target");
+        assert_eq!(
+            describe_target(&target),
+            "snapshot 0001 · turn · 2026-12-23 12:46 UTC · turn #0 · \"fix the revert bug\""
+        );
+
+        let labels = snapshot_labels(&entries, &refs);
+        assert_eq!(labels.len(), 3);
+        assert_eq!(labels[0].0, 3);
+        assert_eq!(labels[0].1, "0003 · unlabelled");
+        assert_eq!(labels[1].0, 2);
+        assert!(labels[1].1.starts_with("0002 · safety"));
+        assert_eq!(labels[2].0, 1);
+        assert!(labels[2].1.starts_with("0001 · turn"));
+    }
+
+    #[test]
+    fn manual_targets_have_a_short_label() {
+        let refs = vec![snapshot_ref(1)];
+        let entries = vec![meta(&snapshot_ref(1), "manual")];
+        let target = resolve_revert_target(None, &entries, &refs).expect("target");
+        assert_eq!(describe_target(&target), "snapshot 0001 · manual");
     }
 }

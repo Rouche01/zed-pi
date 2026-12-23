@@ -171,6 +171,11 @@ Tolerance rules (both sides):
   safety snapshots.
 - No snapshot at all: refuse with an explanation; never fall back to a HEAD-relative
   revert.
+- The Zed extension resolves targets the same way, with one API constraint:
+  `complete-slash-command-argument` receives no worktree, so it cannot read the
+  repository to list snapshots. Its only completion is `confirm`; instead,
+  `/pi-revert` prints the snapshot list (newest first, with the same labels) in its
+  preview output.
 
 ## Diff and restore recipe
 

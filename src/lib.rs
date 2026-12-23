@@ -3,8 +3,9 @@ mod snapshot;
 
 use changes::{parse_status, plan_revert, scope_changes, PathChange, RevertPlan};
 use snapshot::{
-    diff_snapshots, latest_snapshot_id, next_snapshot_id, parse_ls_files, parse_ls_tree,
-    snapshot_ref, FileEntry, SnapshotDiff, SNAPSHOT_REF_PREFIX,
+    describe_target, diff_snapshots, next_snapshot_id, parse_ls_files, parse_ls_tree,
+    parse_metadata, resolve_revert_target, snapshot_labels, snapshot_ref, FileEntry, SnapshotDiff,
+    SnapshotMeta, META_REF, SNAPSHOT_REF_PREFIX,
 };
 use zed_extension_api::{
     process::Command, Extension, SlashCommand, SlashCommandArgumentCompletion, SlashCommandOutput,
@@ -84,8 +85,15 @@ fn run_pi_context(worktree: Option<&Worktree>) -> Result<SlashCommandOutput, Str
     ))
 }
 
-/// Run `git -C <root> <args>` with optional extra environment, returning stdout.
-fn git_env(root: &str, envs: &[(&str, &str)], args: &[&str]) -> Result<Vec<u8>, String> {
+/// Result of a git invocation: exit status and captured output.
+struct GitOutput {
+    success: bool,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+/// Run `git -C <root> <args>` with optional extra environment.
+fn run_git(root: &str, envs: &[(&str, &str)], args: &[&str]) -> Result<GitOutput, String> {
     let mut command = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -98,20 +106,39 @@ fn git_env(root: &str, envs: &[(&str, &str)], args: &[&str]) -> Result<Vec<u8>, 
         .output()
         .map_err(|error| format!("Failed to run `git {}`: {error}", args.join(" ")))?;
 
-    if output.status != Some(0) {
+    Ok(GitOutput {
+        success: output.status == Some(0),
+        stdout: output.stdout,
+        stderr: output.stderr,
+    })
+}
+
+/// Run `git -C <root> <args>` with optional extra environment, returning stdout.
+fn git_env(root: &str, envs: &[(&str, &str)], args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = run_git(root, envs, args)?;
+    if !output.success {
         return Err(format!(
             "`git {}` failed: {}",
             args.join(" "),
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-
     Ok(output.stdout)
 }
 
 /// Run `git -C <root> <args>`, returning stdout on success.
 fn git(root: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     git_env(root, &[], args)
+}
+
+/// Run `git -C <root> <args>`, returning `None` when the command fails.
+fn git_optional(root: &str, args: &[&str]) -> Result<Option<Vec<u8>>, String> {
+    let output = run_git(root, &[], args)?;
+    Ok(if output.success {
+        Some(output.stdout)
+    } else {
+        None
+    })
 }
 
 fn git_line(root: &str, args: &[&str]) -> Result<String, String> {
@@ -191,6 +218,42 @@ fn format_changes(changes: &[PathChange]) -> String {
 
 fn is_confirmed(args: &[String]) -> bool {
     args.iter().any(|arg| arg.eq_ignore_ascii_case(CONFIRM_ARG))
+}
+
+/// Split `/pi-revert` arguments into an optional snapshot target and the
+/// confirmation flag, in either order (`0003 confirm`, `confirm 0003`).
+fn parse_revert_args(args: &[String]) -> Result<(Option<String>, bool), String> {
+    let mut target: Option<String> = None;
+    let mut confirmed = false;
+    for arg in args {
+        if arg.eq_ignore_ascii_case(CONFIRM_ARG) {
+            confirmed = true;
+        } else if target.is_none() {
+            target = Some(arg.clone());
+        } else {
+            return Err(format!(
+                "Unexpected argument `{arg}`. Usage: `/pi-revert [<id>] [confirm]`."
+            ));
+        }
+    }
+    Ok((target, confirmed))
+}
+
+/// Lines describing every recorded snapshot, newest first.
+fn snapshot_list_text(entries: &[SnapshotMeta], refs: &[String]) -> String {
+    let labels = snapshot_labels(entries, refs);
+    if labels.is_empty() {
+        return "No snapshots recorded.".to_string();
+    }
+    let lines: Vec<String> = labels
+        .iter()
+        .map(|(_, label)| format!("  {label}"))
+        .collect();
+    format!(
+        "Snapshots ({}), newest first:\n{}",
+        labels.len(),
+        lines.join("\n")
+    )
 }
 
 /// Note appended to a preview when the user passed something other than
@@ -317,6 +380,23 @@ fn apply_snapshot_revert(repo: &Repo, tree: &str, diff: &SnapshotDiff) -> Result
     Ok(())
 }
 
+/// Metadata written by the Pi extension, if any; missing is not an error.
+fn read_snapshot_metadata(repo: &Repo) -> Result<Vec<SnapshotMeta>, String> {
+    let Some(stdout) = git_optional(&repo.toplevel, &["cat-file", "blob", META_REF])? else {
+        return Ok(Vec::new());
+    };
+    Ok(parse_metadata(&String::from_utf8_lossy(&stdout)))
+}
+
+/// Snapshot the current worktree under the next id so a revert can be undone.
+/// The Zed extension cannot write metadata blobs, so this ref stays unlabelled.
+fn create_safety_snapshot(repo: &Repo) -> Result<u32, String> {
+    let tree = snapshot_worktree(repo)?;
+    let id = next_snapshot_id(&list_snapshot_refs(repo)?);
+    git(&repo.toplevel, &["update-ref", &snapshot_ref(id), &tree])?;
+    Ok(id)
+}
+
 /// `/pi-mark`: record the current worktree so the next `/pi-revert` knows where
 /// to restore to. Pi cannot be observed directly, so the user (or a prompt) has
 /// to run this before letting Pi edit.
@@ -342,10 +422,11 @@ fn run_pi_mark(worktree: Option<&Worktree>) -> Result<SlashCommandOutput, String
     )))
 }
 
-/// `/pi-revert`: restore the paths that changed since the last `/pi-mark`.
+/// `/pi-revert`: restore the worktree to a recorded snapshot.
 ///
-/// Refuses when no snapshot exists rather than falling back to a blanket
-/// revert of the worktree.
+/// Target defaults to the newest Pi turn snapshot; an explicit snapshot id can
+/// be given (`/pi-revert 0003`). Nothing is applied without `confirm`, and a
+/// safety snapshot of the current worktree is taken before applying.
 fn run_pi_revert(
     args: &[String],
     worktree: Option<&Worktree>,
@@ -353,42 +434,44 @@ fn run_pi_revert(
     let worktree = worktree.ok_or("/pi-revert requires an open worktree")?;
     let repo = discover_repo(&worktree.root_path())?;
 
-    let Some(id) = latest_snapshot_id(&list_snapshot_refs(&repo)?) else {
-        return Err(
-            "No Pi snapshot found, so there is nothing to revert to.\n\n\
-                    Run `/pi-mark` before Pi starts a turn, then `/pi-revert` afterwards. \
-                    To discard every uncommitted change instead, use `/pi-revert-all`."
-                .to_string(),
-        );
-    };
+    let refs = list_snapshot_refs(&repo)?;
+    let entries = read_snapshot_metadata(&repo)?;
+    let (target_arg, confirmed) = parse_revert_args(args)?;
+    let target = resolve_revert_target(target_arg.as_deref(), &entries, &refs)?;
+    let label = describe_target(&target);
+    let ref_name = snapshot_ref(target.id);
 
-    let tree = git_line(&repo.toplevel, &["rev-parse", &snapshot_ref(id)])?;
+    let tree = git_line(&repo.toplevel, &["rev-parse", &ref_name])?;
     let snapshot = snapshot_entries(&repo, &tree)?;
     let current = worktree_entries(&repo)?;
     let diff = diff_snapshots(&snapshot, &current, &repo.scope);
 
     if diff.is_empty() {
         return Ok(text_output(format!(
-            "Nothing to revert: the worktree matches snapshot {id:04}."
+            "Nothing to revert: the worktree matches {label}."
         )));
     }
 
     let count = diff.path_count();
     let listing = format_diff(&diff);
 
-    if !is_confirmed(args) {
+    if !confirmed {
         return Ok(text_output(format!(
-            "Nothing was reverted. This restores the worktree to snapshot {id:04}.\n\n\
-             {count} path(s) changed since the mark:\n{listing}\n\n\
-             Run `/pi-revert {CONFIRM_ARG}` to restore them.{}",
-            unknown_argument_note(args)
+            "Nothing was reverted. This restores the worktree to {label}.\n\n\
+             {count} path(s) differ:\n{listing}\n\n\
+             Run `/pi-revert {} {CONFIRM_ARG}` to restore them.\n\n{}",
+            target.id,
+            snapshot_list_text(&entries, &refs)
         )));
     }
 
+    let safety_id = create_safety_snapshot(&repo)?;
     apply_snapshot_revert(&repo, &tree, &diff)?;
 
     Ok(text_output(format!(
-        "Restored snapshot {id:04} ({count} path(s)):\n{listing}"
+        "Reverted the worktree to {label} ({count} path(s)):\n{listing}\n\n\
+         Safety snapshot: {} — restore it with `/pi-revert {safety_id} {CONFIRM_ARG}`.",
+        snapshot_ref(safety_id)
     )))
 }
 
@@ -476,5 +559,31 @@ mod tests {
 
         let listing = format_diff(&diff);
         assert_eq!(listing, "  restore  src/lib.rs\n  delete   notes/tmp.txt");
+    }
+
+    #[test]
+    fn revert_arguments_accept_target_and_confirm_in_either_order() {
+        assert_eq!(parse_revert_args(&args(&[])), Ok((None, false)));
+        assert_eq!(parse_revert_args(&args(&["confirm"])), Ok((None, true)));
+        assert_eq!(
+            parse_revert_args(&args(&["0003"])),
+            Ok((Some("0003".to_string()), false))
+        );
+        assert_eq!(
+            parse_revert_args(&args(&["0003", "confirm"])),
+            Ok((Some("0003".to_string()), true))
+        );
+        assert_eq!(
+            parse_revert_args(&args(&["CONFIRM", "#0004"])),
+            Ok((Some("#0004".to_string()), true))
+        );
+    }
+
+    #[test]
+    fn revert_arguments_reject_two_targets() {
+        let error =
+            parse_revert_args(&args(&["0001", "0002"])).expect_err("two targets must be rejected");
+        assert!(error.contains("Unexpected argument `0002`"), "{error}");
+        assert!(error.contains("Usage"), "{error}");
     }
 }
