@@ -1,6 +1,6 @@
 id = "zed-pi"
 name = "Pi"
-version = "0.1.0"
+version = "0.1.1"
 schema_version = 1
 authors = ["Richard Mate <richard@example.com>"]
 description = "Pi coding agent companion extension for Zed"
