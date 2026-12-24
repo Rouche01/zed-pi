@@ -30,13 +30,13 @@ jobs:
         run: cargo fmt --check
 
       - name: Run clippy
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --locked -- -D warnings
 
       - name: Build extension
-        run: cargo build
+        run: cargo build --locked
 
       - name: Run tests
-        run: cargo test
+        run: cargo test --locked
 
   pi-extension:
     runs-on: ubuntu-latest

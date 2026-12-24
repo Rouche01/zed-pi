@@ -74,13 +74,13 @@ jobs:
         run: cargo fmt --check
 
       - name: Run clippy
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --locked -- -D warnings
 
       - name: Build extension
-        run: cargo build
+        run: cargo build --locked
 
       - name: Run tests
-        run: cargo test
+        run: cargo test --locked
 
       - name: Install Node
         uses: actions/setup-node@v4
@@ -94,7 +94,7 @@ jobs:
         run: rustup target add wasm32-wasip2
 
       - name: Build Zed extension for wasm32-wasip2
-        run: cargo build --release --target wasm32-wasip2
+        run: cargo build --locked --release --target wasm32-wasip2
 
       - name: Create GitHub Release
         env:
