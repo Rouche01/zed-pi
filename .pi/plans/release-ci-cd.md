@@ -107,10 +107,10 @@ Keep the release pipeline minimal and add publishing steps one at a time:
 
 ## Todos
 
-- [ ] Decide the merge strategy for `feat/pi-revert` so the `v0.1.0` tag stays reachable; merge, push the branch and the tag, then create `ci/release` from `main`.
-- [ ] Add `.github/workflows/release.yml` triggered by `push` tags `v*` and `workflow_dispatch`: `contents: write` permission, tag-vs-version check against `extension.toml`/`Cargo.toml`/`pi/package.json`, and the existing Rust + Pi test gates.
-- [ ] Add the real artifact build to the release job: `rustup target add wasm32-wasip2` and `cargo build --release --target wasm32-wasip2`.
-- [ ] Create the GitHub Release from the tag with generated notes (`gh release create … --generate-notes`) gated on all previous steps passing.
-- [ ] Document the release process in `README.md`: how a tag becomes a release, which files carry the version, how to install the released Zed extension and Pi package.
-- [ ] Follow-up (separate PR, only if wanted): npm publishing of the Pi package (`private` removal, token secret, `npm publish ./pi`).
+- [x] Decide the merge strategy for `feat/pi-revert` so the `v0.1.0` tag stays reachable; merge, push the branch and the tag, then create `ci/release` from `main`.
+- [x] Add `.github/workflows/release.yml` triggered by `push` tags `v*` and `workflow_dispatch`: `contents: write` permission, tag-vs-version check against `extension.toml`/`Cargo.toml`/`pi/package.json`, and the existing Rust + Pi test gates.
+- [x] Add the real artifact build to the release job: `rustup target add wasm32-wasip2` and `cargo build --release --target wasm32-wasip2`.
+- [x] Create the GitHub Release from the tag with generated notes (`gh release create … --generate-notes`) gated on all previous steps passing.
+- [x] Document the release process in `README.md`: how a tag becomes a release, which files carry the version, how to install the released Zed extension and Pi package.
+- [x] npm publishing of the Pi package: no token secret — trusted publishing (OIDC) instead, plus the one-time manual bootstrap of `zed-pi@0.1.1` that npm requires before a trusted publisher can be configured.
 - [ ] Follow-up (separate PR): verify and document the Zed registry submission/update flow, automating it only if the process is stable.
