@@ -28,7 +28,7 @@ The extension is not in the Zed extension registry yet, so installing as a dev e
 Install the Pi extension as a **user-level** Pi package:
 
 ```bash
-pi install npm:zed-pi-snapshots                  # from npm
+pi install npm:zed-pi                           # from npm
 pi install git:github.com/Rouche01/zed-pi@v0.1.1 # or pinned to a tag
 ```
 
@@ -176,7 +176,7 @@ One tag releases both artifacts. Pushing a tag of the form `vX.Y.Z` runs [`.gith
    - checks that the tag matches the version in `extension.toml`, `Cargo.toml` and `pi/package.json` (a mismatch fails the run);
    - runs the same gate as PR CI: `cargo fmt --check`, `cargo clippy --locked -- -D warnings`, `cargo build --locked`, `cargo test --locked`, and `node --test pi/test/*.test.ts`;
    - installs the `wasm32-wasip2` target and builds the real extension artifact with `cargo build --locked --release --target wasm32-wasip2`;
-   - publishes `pi/` to npm as `zed-pi-snapshots` (skipped when that version is already on npm);
+   - publishes `pi/` to npm as `zed-pi` (skipped when that version is already on npm);
    - creates the GitHub Release for the tag with `gh release create "$TAG" --generate-notes`.
 
 Every step gates the next one: a version mismatch, a failing test, a failing WASM build or a failed npm publish means no GitHub Release is created. The workflow needs `contents: write` for the release and `id-token: write` for npm trusted publishing — there is no `NPM_TOKEN` secret — and uses the runner's `gh` CLI, so there is no third-party release action to trust.
@@ -185,12 +185,12 @@ The release gate can be re-run by hand from the Actions tab (`Release` → *Run 
 
 ### Install a release
 
-- **Pi package**: `pi install npm:zed-pi-snapshots`, or pin a tag with `pi install git:github.com/Rouche01/zed-pi@v0.2.0`.
+- **Pi package**: `pi install npm:zed-pi`, or pin a tag with `pi install git:github.com/Rouche01/zed-pi@v0.2.0`.
 - **Zed extension**: install as a dev extension from a checkout of the tag (see [Install](#install)).
 
 ### npm publishing
 
-`zed-pi-snapshots` is published to npm by the release workflow using **trusted publishing (OIDC)**: no `NPM_TOKEN` secret exists, provenance is generated automatically, and npm only accepts a publish from `.github/workflows/release.yml` in this repository.
+`zed-pi` is published to npm by the release workflow using **trusted publishing (OIDC)**: no `NPM_TOKEN` secret exists, provenance is generated automatically, and npm only accepts a publish from `.github/workflows/release.yml` in this repository.
 
 One-time bootstrap: npm's trusted-publisher settings live under an existing package, so a brand-new name cannot be first-published with OIDC. The very first publish is manual (`npm publish ./pi --access public` from a logged-in account with 2FA). Then the trusted publisher is configured on npmjs.com as `Rouche01` / `zed-pi` / `release.yml`, and every later tag publishes with no token. A new trusted-publisher entry must complete its first publish within 2 days or it expires, so tag the next version soon after configuring it.
 
