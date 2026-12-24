@@ -20,7 +20,7 @@ jobs:
     name: Verify, build wasm, release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # For a tag push this is the tag; for a manual re-run it is the input.
           ref: ${{ inputs.tag || github.ref_name }}
@@ -62,7 +62,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -83,7 +83,7 @@ jobs:
         run: cargo test --locked
 
       - name: Install Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "24"
 
