@@ -1,6 +1,5 @@
 /target
 *.tsbuildinfo
-Cargo.lock
 *.wasm
 .DS_Store
 *.log
