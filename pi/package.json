@@ -1,10 +1,18 @@
 {
   "name": "zed-pi-snapshots",
   "version": "0.1.1",
-  "private": true,
   "description": "Pi extension: snapshots the worktree per turn so zed-pi can revert to a chat point",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rouche01/zed-pi.git",
+    "directory": "pi"
+  },
   "type": "module",
+  "files": [
+    "extensions",
+    "lib"
+  ],
   "pi": {
     "extensions": ["./extensions/pi-snapshots.ts"]
   },
