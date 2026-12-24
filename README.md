@@ -21,7 +21,7 @@ Both halves read and write the same git artefacts defined in [`docs/snapshot-for
 
 Install it as a dev extension from this checkout: open the command palette, run `zed: install dev extension`, and choose this directory. Zed builds the WASM module itself; `make install-local` builds locally and prints the same reminder.
 
-CI in this repository formats, lints, tests, and builds on the host (`cargo build`) only. It does not publish to the Zed extension registry, so installing as a dev extension is currently the way to use it.
+The extension is not in the Zed extension registry yet, so installing as a dev extension is currently the way to use it. PR CI formats, lints, tests, and builds on the host (`cargo build`) only; the tagged release workflow is what builds `wasm32-wasip2` (see [Release](#release)).
 
 ### Pi package (user-level)
 
@@ -31,7 +31,7 @@ Install the Pi extension as a **user-level** Pi package:
 pi install git:github.com/Rouche01/zed-pi@v0.1.0
 ```
 
-The repository's root `package.json` is a Pi package manifest pointing at `pi/extensions/pi-snapshots.ts`.
+The tag has to exist on the remote for this to resolve, so install a tag the release workflow has already published. The repository's root `package.json` is a Pi package manifest pointing at `pi/extensions/pi-snapshots.ts`.
 
 For local development, install this checkout directly:
 
@@ -154,6 +154,42 @@ What would unblock it:
 
 The shared metadata already records the user-message `entryId` for every turn (alongside `turnIndex`, `timestamp`, `preview`, and `scope`), and both sides tolerate unknown or missing fields. Once those upstream pieces land, a `session_before_fork` hook can restore the snapshot matching the forked entry — the same pattern as Pi's `git-checkpoint` example — without changing the snapshot format.
 
+## Release
+
+One tag releases both artifacts. Pushing a tag of the form `vX.Y.Z` runs [`.github/workflows/release.yml`](./.github/workflows/release.yml), which turns it into a GitHub Release once every check passes.
+
+### Cut a release
+
+1. Bump the version in the three files that carry it. They must all agree with the tag or the workflow stops:
+   - `extension.toml` — `version`, the Zed extension.
+   - `Cargo.toml` — `version` under `[package]`, the Rust crate.
+   - `pi/package.json` — `version`, the Pi package.
+2. Commit the bump, then tag and push the tag:
+
+   ```bash
+   git tag -a v0.2.0 -m "zed-pi v0.2.0"
+   git push origin v0.2.0
+   ```
+
+3. The workflow then, in order:
+   - checks that the tag matches the version in `extension.toml`, `Cargo.toml` and `pi/package.json` (a mismatch fails the run);
+   - runs the same gate as PR CI: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo build`, `cargo test`, and `node --test pi/test/*.test.ts`;
+   - installs the `wasm32-wasip2` target and builds the real extension artifact with `cargo build --release --target wasm32-wasip2`;
+   - creates the GitHub Release for the tag with `gh release create "$TAG" --generate-notes`.
+
+Every step gates the next one: a version mismatch, a failing test, or a failing WASM build means no release is created. The workflow needs only `contents: write` and uses the runner's `gh` CLI, so there is no third-party release action to trust.
+
+The release gate can be re-run by hand from the Actions tab (`Release` → *Run workflow*, giving the tag name). If a release for that tag already exists, the re-run checks everything and leaves the release untouched.
+
+### Install a release
+
+- **Pi package**: `pi install git:github.com/Rouche01/zed-pi@v0.2.0`, using any tag the workflow has published.
+- **Zed extension**: install as a dev extension from a checkout of the tag (see [Install](#install)).
+
+### Not automated yet
+
+A release does not attach the `.wasm` (Zed builds the extension from source), does not publish the Pi package to npm, and does not submit the extension to the Zed extension registry; that submission is a manual PR against `zed-industries/extensions`. Release notes come from `gh release create --generate-notes`; there is no `CHANGELOG.md`.
+
 ## Development
 
 ```bash
@@ -168,7 +204,7 @@ Node 24 runs the TypeScript tests directly with no dependencies. Both test suite
 
 ## Project plan
 
-See [PLAN.md](./PLAN.md) for the bootstrap roadmap and [the Pi snapshot plan](./.pi/plans/pi-side-snapshot-extension-for-chat-point-revert.md) for the chat-point revert design.
+See [PLAN.md](./PLAN.md) for the bootstrap roadmap, [the Pi snapshot plan](./.pi/plans/pi-side-snapshot-extension-for-chat-point-revert.md) for the chat-point revert design, and [the release CI/CD plan](./.pi/plans/release-ci-cd.md) for the release workflow.
 
 ## License
 
