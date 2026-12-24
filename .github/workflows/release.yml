@@ -11,9 +11,11 @@ on:
         required: true
         type: string
 
-# Only the release step needs write access; everything else just reads the repo.
+# Only the release steps need write access; everything else just reads the repo.
 permissions:
   contents: write
+  # npm trusted publishing (OIDC) — no NPM_TOKEN secret needed.
+  id-token: write
 
 jobs:
   release:
@@ -86,6 +88,9 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          # Never cache in a release build.
+          package-manager-cache: false
 
       - name: Run Pi extension tests
         run: node --test pi/test/*.test.ts
@@ -95,6 +100,18 @@ jobs:
 
       - name: Build Zed extension for wasm32-wasip2
         run: cargo build --locked --release --target wasm32-wasip2
+
+      - name: Publish Pi package to npm
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if npm view "zed-pi-snapshots@$version" version >/dev/null 2>&1; then
+            echo "zed-pi-snapshots@$version is already on npm; nothing to do."
+          else
+            npm publish ./pi --access public
+          fi
 
       - name: Create GitHub Release
         env:
