@@ -107,8 +107,8 @@ jobs:
         run: |
           set -euo pipefail
           version="${TAG#v}"
-          if npm view "zed-pi-snapshots@$version" version >/dev/null 2>&1; then
-            echo "zed-pi-snapshots@$version is already on npm; nothing to do."
+          if npm view "zed-pi@$version" version >/dev/null 2>&1; then
+            echo "zed-pi@$version is already on npm; nothing to do."
           else
             npm publish ./pi --access public
           fi
