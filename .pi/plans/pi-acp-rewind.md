@@ -1,5 +1,26 @@
 # Per-message rewind/edit for Pi threads via pi-acp
 
+> **Status (2026-12-25): parked — blocked on Zed core.** Phase 0 research is done; the verdict is
+> that the per-message rewind button cannot be built, tested or shipped today:
+>
+> 1. **Zed has not released it.** The cursor/rewind code exists only in Zed `main`. The latest
+>    release `v1.33.0` (2026-12-16), and the installed binary, contain no `session/fork`,
+>    `Fork Thread`, `session/rewind` or `session_rewound`.
+> 2. **It is behind a staff-only beta flag.** `AcpBetaFeatureFlag` (`"acp-beta"`) gates the v2
+>    connection attempt, the `capabilities.session.rewind` advertisement, the cursor branch of
+>    `edit_target` and the Fork Thread menu item. Defaults: `enabled_for_all() = false`,
+>    `enabled_for_staff() = true`; settings overrides only apply in debug builds or for staff, so a
+>    normal release user cannot switch it on.
+> 3. **ACP v2 is mandatory and pi-acp is v1.** Zed's `edit_target` accepts the cursor path only
+>    when `protocol_version() == Some(ProtocolVersion::V2)`; the v1 adapter parses `cursor_update`
+>    but rejects the cursor target. Moving pi-acp to v2 is a rewrite of its session layer, plus
+>    per-message cursors, `cursor_update` anchors, `session/rewind` and `session_rewound`. And Pi
+>    1.11.0 has no documented RPC for in-place truncation (`ctx.navigateTree` is extension-only).
+>
+> **Re-open trigger**: a Zed release notes ACP v2 / cursors / rewind / Fork Thread **and**
+> `acp-beta` is available to everyone (or the feature ships unflagged). Then implement the
+> handshake in [Phase 0 result](#phase-0-result-2026-12-25).
+
 ## Goal
 
 Make Zed's per-message **edit / rewind** affordance work for Pi threads by adding rewind support
@@ -55,6 +76,54 @@ at the same time — instead of only being able to undo worktree state with a sl
 Today a Pi user can restore files with `/undo-turn`, but the conversation stays as-is; Zed's
 per-message edit/rewind button does not appear for a Pi thread because pi-acp exposes neither
 cursor/rewind support nor truncation.
+
+## Phase 0 result (2026-12-25)
+
+Researched against the live ACP docs, `zed-industries/zed@main` (2026-12-24),
+`svkozak/pi-acp@main` (`47dacdf`) and the Pi 1.11.0 docs.
+
+### Hard blockers (why it is parked)
+
+- No released Zed build contains the code (latest `v1.33.0`; the installed binary has no
+  `session/fork` / `Fork Thread` / `session/rewind` / `session_rewound` strings).
+- `AcpBetaFeatureFlag` is `enabled_for_all() = false`, `enabled_for_staff() = true`; settings
+  overrides require `debug_assertions || staff` — a release user cannot enable it.
+- ACP rewind/cursors are in the **v2 draft schema** (marked unstable), not stable v2.
+- Pi has no documented RPC for in-place truncation (only the extension API's `ctx.navigateTree`,
+  or `fork`/`clone`/`switch_session`) — that layer has to be built too.
+
+### Handshake checklist (what a pi-acp patch must implement)
+
+1. **Zed prerequisite (not ours):** a Zed build newer than 1.33.0 containing the cursor/rewind
+   code, with `acp-beta` enabled (today: staff/debug builds or server-delivered flags only).
+2. **Negotiate ACP v2:** `initialize` responds `protocolVersion: 2`, `info`, `capabilities.session`.
+3. **v2 baseline:** `session/new|list|resume|close|prompt|cancel|update`; prompt lifecycle returning
+   `{messageId}` at acceptance; `user_message` updates carrying that `messageId`; `state_update`
+   running/idle; `replayFrom`/`replay_complete` on resume.
+4. **Cursor per user message:** map each accepted `messageId` to a Pi session entry id, expose an
+   opaque `cursorId` (never reused).
+5. **Announce cursors:** `cursor_update` with `anchor: {type: "user_message", messageId,
+   position: "before"}` and `capabilities: {rewind: {}}`, only after the anchored `user_message`
+   update has been sent; re-announce after replay.
+6. **Handle `session/rewind`** (`{sessionId, cursorId}`): validate the cursor advertises `rewind`
+   (else `-32602`), cancel foreground work as if `session/cancel`, truncate the Pi conversation to
+   before the anchored message keeping the ACP `sessionId`, send `session_rewound` **before** the
+   `{}` response, invalidate the named cursor and every cursor anchored to removed entities.
+7. **Continue after rewind:** next `session/prompt` accepted from the truncated history; replay only
+   retained history.
+8. **Optional:** accept `cursorId` on `session/fork` (currently ignored) for fork-at-cursor.
+9. **Optional worktree restore:** pi-acp emits an observable signal on rewind so a Pi extension can
+   restore the matching snapshot (ACP leaves files unchanged by spec).
+
+### Sources
+
+ACP: `rfds/session-rewind.md`, `rfds/session-cursors.md`, `rfds/session-fork.md`,
+`protocol/v2/draft/session-rewind.md`, `protocol/v2/draft/schema.md`, `protocol/v2/initialization.md`.
+Zed: `crates/acp_thread/src/acp_thread.rs:4570-4596` (`edit_target`), `crates/acp_thread/src/cursors.rs`,
+`crates/agent_servers/src/acp.rs:145-179`, `crates/agent_servers/src/acp/v1.rs:523-557,1667-1720`,
+`crates/agent_servers/src/acp/v2.rs:417-433,1650-1661`, `crates/feature_flags/`.
+pi-acp: `src/acp/agent.ts:293-331,1253-1340`, `src/pi-rpc/process.ts:54-79`.
+Pi: `docs/rpc-commands.md`, `docs/extensions.md`.
 
 ## Approach (research first, then upstream)
 
@@ -144,11 +213,15 @@ shape, request/response) before any code.
 
 ## Todos
 
-- [ ] Phase 0: read ACP cursor/rewind spec + Zed `v1.rs`/`v2.rs`/`acp_thread.rs`; write the
-      handshake note.
-- [ ] Confirm whether a newer Zed shows Fork Thread for Pi threads (pi-acp already advertises fork).
-- [ ] Prototype in a pi-acp fork: cursor per user message, capability, rewind handling, truncation
-      via Pi's session API.
-- [ ] Decide the file-restore signal (pi-acp → Pi hook) and wire it in `pi/extensions/pi-snapshots.ts`.
-- [ ] Draft the upstream PR to `svkozak/pi-acp` with tests and docs.
-- [ ] Optional: Zed-side PR if the v1 cursor path is missing.
+- [x] Phase 0: read ACP cursor/rewind spec + Zed `v1.rs`/`v2.rs`/`acp_thread.rs`; write the
+      handshake note (see Phase 0 result above).
+- [ ] ~~Confirm whether a newer Zed shows Fork Thread for Pi threads~~ — blocked: only Zed `main`
+      has it, behind `acp-beta`.
+- [ ] ~~Prototype in a pi-acp fork: cursor per user message, capability, rewind handling,
+      truncation via Pi's session API.~~
+- [ ] ~~Decide the file-restore signal (pi-acp → Pi hook) and wire it in
+      `pi/extensions/pi-snapshots.ts`.~~
+- [ ] ~~Draft the upstream PR to `svkozak/pi-acp` with tests and docs.~~
+- [ ] ~~Optional: Zed-side PR if the v1 cursor path is missing.~~
+
+All items after Phase 0 are deferred until the re-open trigger in the status block above.

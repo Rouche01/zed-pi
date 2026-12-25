@@ -9,6 +9,17 @@ Both halves read and write the same git artefacts defined in [`docs/snapshot-for
 
 `zed-pi` does **not** replace the ACP bridge. It works alongside [`pi-acp`](https://github.com/svkozak/pi-acp), which already connects Zed's agent panel to Pi over the [Agent Client Protocol](https://agentclientprotocol.com/overview/introduction).
 
+## Status
+
+**This project is parked (December 2026).**
+
+- **The Zed extension no longer works on current Zed.** Zed removed extension-provided slash commands, so the `/pi-*` commands below do not run, and the extension cannot be submitted to the Zed registry: the publisher rejects manifests that declare `slash_commands`, and the registry rejects extension ids starting with `zed-`.
+- **The Pi package still works.** `zed-pi@0.1.2` on npm (and the `v0.1.2` release) does per-turn worktree snapshots, `/snapshots` and `/undo-turn` through the agent panel in any ACP client.
+- **For new setups, prefer [`pi-rewind`](https://github.com/arpagon/pi-rewind)** — a maintained Pi extension with the same core idea plus redo, conversation rewind and `/fork`/`/tree` integration.
+- **Per-message rewind in Zed's panel is parked** until Zed ships ACP v2 cursor/rewind support and its `acp-beta` flag is available to everyone — see [the pi-acp rewind plan](./.pi/plans/pi-acp-rewind.md).
+
+The rest of this document describes the last released state (`v0.1.2`).
+
 ## Prerequisites
 
 - [Zed](https://zed.dev) with external agent support.
@@ -21,7 +32,7 @@ Both halves read and write the same git artefacts defined in [`docs/snapshot-for
 
 Install it as a dev extension from this checkout: open the command palette, run `zed: install dev extension`, and choose this directory. Zed builds the WASM module itself; `make install-local` builds locally and prints the same reminder.
 
-The extension is not in the Zed extension registry yet, so installing as a dev extension is currently the way to use it. PR CI formats, lints, tests, and builds on the host (`cargo build`) only; the tagged release workflow is what builds `wasm32-wasip2` (see [Release](#release)).
+The extension is not in the Zed extension registry: since Zed removed extension-provided slash commands the extension cannot be packaged for the registry (its `zed-` id would be rejected too), so the commands below do not run on current Zed. Installing as a dev extension still works for older Zed builds. PR CI formats, lints, tests, and builds on the host (`cargo build`) only; the tagged release workflow is what builds `wasm32-wasip2` (see [Release](#release)).
 
 ### Pi package (user-level)
 
@@ -69,7 +80,7 @@ Add `pi-acp` as an agent server and enable embedded editor context so selected c
 
 ## Slash commands
 
-Zed-side commands come from the Zed extension and run `git` directly:
+Zed-side commands come from the Zed extension and run `git` directly. **Note:** Zed removed extension-provided slash commands in 2026, so these no longer appear on current Zed (see [Status](#status)).
 
 | Command | What it does |
 | --- | --- |
@@ -142,18 +153,14 @@ Snapshot-based reverts (`/pi-revert`, `/undo-turn`):
 
 ## Deferred upstream wishes
 
-A per-message revert button in Zed's agent panel is not something an extension can add today:
+A per-message rewind button in Zed's agent panel is still not available for Pi threads (December 2026):
 
-- `zed_extension_api` 0.3 exposes slash commands and worktree/git helpers, but no agent-panel UI API.
+- `zed_extension_api` exposes no agent-panel UI (and extension-provided slash commands were removed from Zed).
 - Pi runs headless behind `pi-acp`, so the Pi extension cannot render chat UI either.
-- pi-acp 0.0.36 advertises only `list`, `close`, and `delete` under `sessionCapabilities`, and Zed's ACP client has no `session/fork` support.
+- `pi-acp` advertises `sessionCapabilities.fork` and implements `session/fork`, and Zed `main` has Fork Thread — but both are behind Zed's `acp-beta` flag, which only staff and debug builds can enable, and no released Zed contains the feature.
+- The rewind itself needs ACP v2 cursors (`session/rewind`, `session_rewound`), still a draft, and `pi-acp` speaks protocol v1 only.
 
-What would unblock it:
-
-- **Zed core**: render a per-message rewind control for ACP sessions and add ACP `session/fork` client support.
-- **pi-acp**: advertise `sessionCapabilities.fork` and implement `unstable_forkSession` with an entry-point parameter so a fork can target a specific message.
-
-The shared metadata already records the user-message `entryId` for every turn (alongside `turnIndex`, `timestamp`, `preview`, and `scope`), and both sides tolerate unknown or missing fields. Once those upstream pieces land, a `session_before_fork` hook can restore the snapshot matching the forked entry — the same pattern as Pi's `git-checkpoint` example — without changing the snapshot format.
+See [the pi-acp rewind plan](./.pi/plans/pi-acp-rewind.md) for the full handshake and the re-open trigger. The shared metadata already records the user-message `entryId` for every turn (alongside `turnIndex`, `timestamp`, `preview`, and `scope`), and both sides tolerate unknown or missing fields, so the snapshot format is ready if this is ever unblocked.
 
 ## Release
 
@@ -196,7 +203,7 @@ One-time bootstrap: npm's trusted-publisher settings live under an existing pack
 
 ### Not automated yet
 
-A release does not attach the `.wasm` (Zed builds the extension from source) and does not submit the extension to the Zed extension registry; that submission is a manual PR against `zed-industries/extensions`. Release notes come from `gh release create --generate-notes`; there is no `CHANGELOG.md`.
+A release does not attach the `.wasm` (Zed builds the extension from source). It cannot submit the extension to the Zed registry — packaging rejects the slash commands the extension declares, and the registry rejects the `zed-` id (see [Status](#status)). Release notes come from `gh release create --generate-notes`; there is no `CHANGELOG.md`.
 
 ## Development
 
@@ -212,7 +219,7 @@ Node 24 runs the TypeScript tests directly with no dependencies. Both test suite
 
 ## Project plan
 
-See [PLAN.md](./PLAN.md) for the bootstrap roadmap, [the Pi snapshot plan](./.pi/plans/pi-side-snapshot-extension-for-chat-point-revert.md) for the chat-point revert design, and [the release CI/CD plan](./.pi/plans/release-ci-cd.md) for the release workflow.
+See [PLAN.md](./PLAN.md) for the bootstrap roadmap, [the Pi snapshot plan](./.pi/plans/pi-side-snapshot-extension-for-chat-point-revert.md) for the chat-point revert design, [the release CI/CD plan](./.pi/plans/release-ci-cd.md) for the release workflow, [the Pi-only port plan](./.pi/plans/pi-only-port.md) (decision: adopt `pi-rewind`), and [the pi-acp rewind plan](./.pi/plans/pi-acp-rewind.md) (parked — blocked on Zed core).
 
 ## License
 

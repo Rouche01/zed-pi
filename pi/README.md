@@ -4,14 +4,15 @@ The Pi-side half of `zed-pi`: it snapshots the worktree at the start of every tu
 that mutates files and stores which chat entry each snapshot belongs to, so a turn can
 be reverted later. The format is specified in [`../docs/snapshot-format.md`](../docs/snapshot-format.md);
 see the [root README](../README.md) for the Zed extension, both revert paths, and the
-safety-snapshot guarantee.
+safety-snapshot guarantee. The project is parked — see the [root README Status section](../README.md#status);
+for new setups [`pi-rewind`](https://github.com/arpagon/pi-rewind) is the maintained alternative.
 
 ## Install (user level)
 
 Install it as a user-level Pi package — **not** project-local:
 
 ```bash
-pi install git:github.com/Rouche01/zed-pi@v0.1.0
+pi install npm:zed-pi
 ```
 
 Project-local `.pi/extensions` only load after the project is trusted, and Pi cannot
