@@ -63,11 +63,7 @@ Add `pi-acp` as an agent server and enable embedded editor context so selected c
 {
   "agent_servers": {
     "pi-acp": {
-      "type": "registry"
-    }
-  },
-  "agent_server_overrides": {
-    "pi-acp": {
+      "type": "registry",
       "env": {
         "PI_ACP_ENABLE_EMBEDDED_CONTEXT": "true"
       }
@@ -76,7 +72,9 @@ Add `pi-acp` as an agent server and enable embedded editor context so selected c
 }
 ```
 
-> Note: the exact setting path for environment overrides may differ by Zed version. Check the current Zed docs for external agents.
+`env` belongs on the agent entry itself (`agent_servers.<id>.env`); there is no `agent_server_overrides` setting. With `PI_ACP_ENABLE_EMBEDDED_CONTEXT=true`, `pi-acp` advertises `promptCapabilities.embeddedContext`, so Zed sends selections (editor and terminal) as inline text instead of a `zed:///agent/…` link that Pi cannot read. Restart Zed after changing it — running threads keep their old agent process.
+
+To send terminal output as context: select the lines in the terminal panel, right-click **Add to Agent Thread** (⌘⇧. on macOS), then send the message.
 
 ## Slash commands
 
